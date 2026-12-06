@@ -101,6 +101,46 @@ def new_element(kind, position=(0., 0., 42.)):
                    0., 0., {k.key: k.initial for k in SPECS[kind]})
 
 
+def suggested_pose(elements, active, kind):
+    direction = np.array([1., 0., 0.])
+    if active is None:
+        return (-90. if kind == "source" else 0., 0., 42.), direction
+    origin = np.asarray(active.position, dtype=float)
+    previous = elements[:elements.index(active)]
+    normal = np.asarray(frame(active)[2])
+    if active.kind == "source":
+        direction = normal
+    elif previous:
+        delta = origin - np.asarray(previous[-1].position)
+        length = np.linalg.norm(delta)
+        direction = delta / length if length > 1e-10 else direction
+    else:
+        direction = normal
+    if kind == "source" or (active.kind == "camera" and kind != "camera"):
+        # Add the source upstream, or insert an optic before an existing camera.
+        distance = -80. if kind == "source" or not previous else -min(80., length / 2)
+    else:
+        distance = 80.
+        if active.kind == "mirror":
+            direction = direction - 2 * np.dot(direction, normal) * normal
+    suggested = np.clip(origin + distance * direction, (-2000, -2000, 0), (2000, 2000, 2000))
+    return tuple(float(v) for v in suggested), direction
+
+def placed_element(elements, active, kind, position=None):
+    suggested, direction = suggested_pose(elements, active, kind)
+    e = new_element(kind, tuple(position) if position is not None else suggested)
+    if position is None:
+        # New planar optics face the beam. Mirrors turn the beam 90° sideways.
+        yaw = math.degrees(math.atan2(direction[1], direction[0]))
+        if kind in ("mirror", "splitter"):
+            tangent = np.array([-np.sin(np.deg2rad(yaw)), np.cos(np.deg2rad(yaw)), 0.])
+            direction = (direction - tangent) / np.sqrt(2.)
+            yaw = math.degrees(math.atan2(direction[1], direction[0]))
+        pitch = math.degrees(math.atan2(direction[2], math.hypot(*direction[:2])))
+        e = replace(e, yaw_deg=yaw, pitch_deg=pitch)
+    return e
+
+
 def frame(e):
     yaw, pitch, roll = np.radians([e.yaw_deg, e.pitch_deg, e.roll_deg])
     n = np.array((np.cos(pitch)*np.cos(yaw), np.cos(pitch)*np.sin(yaw), np.sin(pitch)))

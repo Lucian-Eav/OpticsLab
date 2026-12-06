@@ -2,9 +2,13 @@
 
 在空白三维光学台上放置光源、透镜、光栅和相机，移动或旋转器件，就能在探测面上看到光斑、条纹与强度剖面。OpticsLab 是面向课后实验的 Python 桌面软件，可在 Windows 上离线运行。
 
-**[下载 Windows 64 位版](https://github.com/Lucian-Eav/OpticsLab/releases/download/v1.0-free-space/OpticsLab-v1.0-Windows-x64.zip)** · [发行说明与校验文件](https://github.com/Lucian-Eav/OpticsLab/releases/latest) · [查看实验核验报告](OpticsLab%20v1.0/资料/自由搭建核验.md)
+**[下载 Windows 64 位版](https://github.com/Lucian-Eav/OpticsLab/releases/latest/download/OpticsLab-v1.0-Windows-x64.zip)** · [发行说明与校验文件](https://github.com/Lucian-Eav/OpticsLab/releases/latest) · [查看实验核验报告](OpticsLab%20v1.0/资料/自由搭建核验.md)
 
 解压整个 ZIP，进入 `OpticsLab v1.0` 文件夹，双击 `OpticsLab v1.0.exe`。程序所需的 Python 和运行库都在同一目录下的 `_internal` 文件夹中。
+
+想用中文搭光路，可以在三维台点击 **实验助手 → 安装本地模型**。首次安装会下载 Qwen3-4B（约 2.5 GB）和推理引擎，建议预留 6 GB 空间。安装完成后即可离线对话，无需账号或 API 密钥。
+
+试着输入「用 532 nm 的光搭一个双缝实验」，查看方案后点 **应用到实验台**。等相机给出读数，再输入「只把缝距改成 0.45 mm」，比较两次条纹间距。
 
 ![光栅与滤光实验，三维光路下方显示相机光强和中心剖面，右侧可调整滤光片通带](OpticsLab%20v1.0/资料/界面预览/OpticsLab-光栅与滤光.png)
 

@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 from decimal import Decimal
-from math import atan2, degrees, hypot
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,7 +14,7 @@ from PyQt5.QtWidgets import (
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from ..space_model import LABELS, MAX_JSON_CHARS, PRESETS, SPECS, Scene, frame, new_element, validate
+from ..space_model import LABELS, MAX_JSON_CHARS, PRESETS, SPECS, Scene, placed_element, validate
 from ..space_solver import trace
 from .axis_canvas import CameraField
 from .space_canvas import SpaceCanvas
@@ -167,6 +166,8 @@ class SpaceEditor(QWidget):
                 group.addAction(name, lambda checked=False, name=name: self.load_preset(name))
         self.preset_button.setMenu(menu)
         header.addWidget(self.preset_button)
+        self.assistant_dialog = None
+        header.addWidget(_button("实验助手", self.open_assistant))
         header.addStretch()
         self.axis_button = _button("二维同轴台", open_axis)
         self.library_button = _button("经典实验库", open_library)
@@ -285,6 +286,15 @@ class SpaceEditor(QWidget):
                                 "薄膜叠层显示近正入射透射端，反射气膜使用展开的反射端口。"
                                 "适用于教学观察；有限表面、采样视场和传播限制会影响结果。")
 
+    def open_assistant(self):
+        if self.assistant_dialog is None:
+            from .assistant import AssistantDialog
+            self.assistant_dialog = AssistantDialog(self)
+        self.assistant_dialog.show()
+        self.assistant_dialog.raise_()
+        self.assistant_dialog.activateWindow()
+        self.assistant_dialog.input.setFocus()
+
     def _coverage_dialog(self):
         from .space_catalog import choose_experiment
         choice = choose_experiment(self, self.open_experiment is not None)
@@ -387,44 +397,8 @@ class SpaceEditor(QWidget):
                 self.element_list.item(row).setToolTip(self._position_tip(self.scene.elements[row]))
             self._request_trace()
 
-    def _suggest(self, kind):
-        active = self._element(self.selected_id)
-        direction = np.array([1., 0., 0.])
-        if active is None:
-            return (-90. if kind == "source" else 0., 0., 42.), direction
-        origin = np.asarray(active.position, dtype=float)
-        previous = self.scene.elements[:self.scene.elements.index(active)]
-        normal = np.asarray(frame(active)[2])
-        if active.kind == "source":
-            direction = normal
-        elif previous:
-            delta = origin - np.asarray(previous[-1].position)
-            length = np.linalg.norm(delta)
-            direction = delta / length if length > 1e-10 else direction
-        else:
-            direction = normal
-        if kind == "source" or (active.kind == "camera" and kind != "camera"):
-            # Add the source upstream, or insert an optic before an existing camera.
-            distance = -80. if kind == "source" or not previous else -min(80., length / 2)
-        else:
-            distance = 80.
-            if active.kind == "mirror":
-                direction = direction - 2 * np.dot(direction, normal) * normal
-        suggested = np.clip(origin + distance * direction, (-2000, -2000, 0), (2000, 2000, 2000))
-        return tuple(float(v) for v in suggested), direction
-
     def add_element(self, kind, position=None):
-        suggested, direction = self._suggest(kind)
-        e = new_element(kind, tuple(position) if position is not None else suggested)
-        if position is None:
-            # New planar optics face the beam. Mirrors turn the beam 90° sideways.
-            yaw = degrees(atan2(direction[1], direction[0]))
-            if kind in ("mirror", "splitter"):
-                tangent = np.array([-np.sin(np.deg2rad(yaw)), np.cos(np.deg2rad(yaw)), 0.])
-                direction = (direction - tangent) / np.sqrt(2.)
-                yaw = degrees(atan2(direction[1], direction[0]))
-            pitch = degrees(atan2(direction[2], hypot(*direction[:2])))
-            e = replace(e, yaw_deg=yaw, pitch_deg=pitch)
+        e = placed_element(self.scene.elements, self._element(self.selected_id), kind, position)
         self._change((*self.scene.elements, e), e.id)
         if position is None and self.selected_id == e.id:
             self.canvas.fit_scene()
