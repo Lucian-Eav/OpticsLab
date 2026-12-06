@@ -37,6 +37,9 @@ class Panel:
     palette: str = "intensity"
     paths: list = field(default_factory=list)
     equal: bool = False
+    pick_x: str | None = None  # Physical x coordinate controls this knob when set.
+    pick_y: str | None = None
+    probes: list = field(default_factory=list)  # (label, physical x, physical y)
     # Row zero is the bottom of a physical Cartesian image.
 
 
@@ -48,6 +51,8 @@ class Trace:
     xlabel: str
     ylabel: str
     marker: float | None = None
+    pick_x: str | None = None
+    marks: list = field(default_factory=list)
 
 
 @dataclass

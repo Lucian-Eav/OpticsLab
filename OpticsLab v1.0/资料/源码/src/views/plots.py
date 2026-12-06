@@ -3,13 +3,19 @@ from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import (
     QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen,
 )
-from PyQt5.QtWidgets import QWidget
+from .sampling import SampleView, srgb_bytes
 
 from .style import ui_font
 
 
 def pen(colour, width=1, style=Qt.SolidLine):
     return QPen(QColor(colour), width, style, Qt.RoundCap, Qt.RoundJoin)
+
+
+def axis_number(value, span):
+    if abs(value) < max(abs(span), 1e-20)*1e-9:
+        return "0"
+    return f"{value:.4g}"
 
 
 def curve(painter, x, y, rect, xlim, ylim, stroke, width=2, style=Qt.SolidLine):
@@ -22,24 +28,7 @@ def curve(painter, x, y, rect, xlim, ylim, stroke, width=2, style=Qt.SolidLine):
     painter.drawPath(line)
 
 
-def lut(stops):
-    return np.array(
-        [
-            np.interp(
-                np.arange(256), np.linspace(0, 255, len(stops)), [c[i] for c in stops]
-            )
-            for i in range(3)
-        ],
-        dtype=np.uint8,
-    ).T
-
-
-INTENSITY = lut([(0, 0, 0), (255, 255, 255)])
-# Grey encodes zero, black negative field, white positive field.
-SIGNED = INTENSITY
-
-
-class FieldView(QWidget):
+class FieldView(SampleView):
     def __init__(self):
         super().__init__()
         self.panels = []
@@ -64,22 +53,30 @@ class FieldView(QWidget):
             if p.palette == "vector":
                 self.images.append(None)
                 continue
-            if p.palette == "signed":
+            if p.palette == "rgb":
+                pixels = srgb_bytes(p.data[::-1])
+                h, w = pixels.shape[:2]
+                self.images.append(QImage(pixels.data, w, h, pixels.strides[0],
+                                          QImage.Format_RGB888).copy())
+                continue
+            if p.palette == "height":
+                span = float(np.ptp(p.data))
+                idx = (p.data - np.min(p.data)) * 225 / max(span, 1e-10) + 18
+            elif p.palette == "signed":
                 idx = (np.clip(p.data, -1, 1) + 1) * 127.5
-                palette = SIGNED
             else:
                 idx = np.sqrt(np.clip(p.data, 0, 1)) * 255
-                palette = INTENSITY
-            array = np.ascontiguousarray(palette[idx.astype(np.uint8)][::-1])
-            h, w, _ = array.shape
+            array = np.ascontiguousarray(idx[::-1], dtype=np.uint8)
+            h, w = array.shape
             self.images.append(
-                QImage(array.data, w, h, 3 * w, QImage.Format_RGB888).copy()
+                QImage(array.data, w, h, array.strides[0], QImage.Format_Grayscale8).copy()
             )
         self.setMinimumWidth(len(panels) * panel_width)
         self.setAccessibleDescription("，".join(p.name for p in panels))
         self.update()
 
     def paintEvent(self, event):
+        self.pick_regions.clear()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -110,6 +107,7 @@ class FieldView(QWidget):
                 painter.drawImage(rect, image)
             else:
                 painter.fillRect(rect, Qt.black)
+            self.add_panel_region(p, rect)
             painter.setFont(ui_font(12))
             for axis, (lo, hi) in enumerate([p.xlim, p.ylim]):
                 ticks = 5 if axis == 0 and rect.width() > 220 else 3
@@ -131,7 +129,7 @@ class FieldView(QWidget):
                         box = QRectF(rect.left() - 37, y - 9, 31, 18)
                         align = Qt.AlignRight | Qt.AlignVCenter
                     painter.setPen(Qt.white)
-                    painter.drawText(box, align, f"{value:.2g}")
+                    painter.drawText(box, align, f"{value:.0f}" if 10 <= abs(value) < 1000 else f"{value:.2g}")
             painter.save()
             painter.setClipRect(rect)
             for xs, ys, style in p.paths:
@@ -167,7 +165,7 @@ class FieldView(QWidget):
             )
 
 
-class CurveView(QWidget):
+class CurveView(SampleView):
     def __init__(self):
         super().__init__()
         self.trace = None
@@ -179,6 +177,7 @@ class CurveView(QWidget):
         self.update()
 
     def paintEvent(self, event):
+        self.pick_regions.clear()
         if self.trace is None:
             return
         tr = self.trace
@@ -187,6 +186,8 @@ class CurveView(QWidget):
         painter.fillRect(self.rect(), Qt.black)
         rect = QRectF(54, 27, self.width() - 78, self.height() - 70)
         xlim = (tr.x[0], tr.x[-1])
+        if tr.pick_x:
+            self.pick_regions.append((tr.pick_x, rect, xlim))
         ymin = min(0, min(float(np.min(y)) for _, y in tr.curves))
         ymax = max(float(np.max(y)) for _, y in tr.curves)
         ylim = (ymin, ymax if ymax > ymin + 1e-12 else ymin + 1)
@@ -199,7 +200,7 @@ class CurveView(QWidget):
             painter.drawText(
                 QRectF(0, y - 10, rect.left() - 7, 20),
                 Qt.AlignVCenter | Qt.AlignRight,
-                f"{value:.2g}",
+                axis_number(value, ylim[1] - ylim[0]),
             )
         for value in np.linspace(*xlim, 5):
             x = rect.left() + (value - xlim[0]) / (xlim[1] - xlim[0]) * rect.width()
@@ -207,7 +208,7 @@ class CurveView(QWidget):
             painter.drawText(
                 QRectF(x - 24, rect.bottom() + 1, 48, 21),
                 Qt.AlignCenter,
-                f"{value:.3g}",
+                axis_number(value, xlim[1] - xlim[0]),
             )
         painter.drawText(QRectF(0, 2, 100, 20), Qt.AlignCenter, tr.ylabel)
         painter.drawText(
@@ -234,6 +235,12 @@ class CurveView(QWidget):
             legend_right -= length + 32
         painter.save()
         painter.setClipRect(rect.adjusted(-1, -2, 1, 2))
+        for name, value in tr.marks:
+            if xlim[0] <= value <= xlim[1]:
+                pos = rect.left() + (value-xlim[0]) * rect.width() / (xlim[1]-xlim[0])
+                painter.setPen(pen("#eeeeee", 1, Qt.DashDotLine))
+                painter.drawLine(QPointF(pos, rect.top()), QPointF(pos, rect.bottom()))
+                painter.drawText(QPointF(min(pos+3, rect.right()-13), rect.top()+13), name)
         if tr.marker is not None:
             curve(
                 painter,

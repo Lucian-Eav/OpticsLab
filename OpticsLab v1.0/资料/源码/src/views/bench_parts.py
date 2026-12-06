@@ -437,6 +437,56 @@ def _optical_block(m, part, bottom):
     )
 
 
+def _film_stack(m, part, bottom):
+    length, width, height = (part.get("length", 1.55), part.get("width", .85),
+                             part.get("height", .82))
+    layers = [(index, depth) for index, depth in part["layers"] if depth > 0]
+    _stand(m, bottom, -height / 2 - .06, True)
+    m.plate((0, 0, -height / 2 - .04), 2, (length + .16, width + .14),
+            .09, .05, GRAPHITE)
+    if not layers:
+        return
+    total = sum(depth for _, depth in layers)
+    indices = [n for n, _ in layers]
+    threshold = (min(indices) + max(indices)) / 2
+    section = np.array([[-width, -height], [width, -height],
+                        [width, height], [-width, height]]) / 2
+    previous = m.ring((0, 0, 0), 0, section, -length / 2)
+    m.face(previous[::-1], "#bfd6df", alpha=105, double=True)
+    x = -length / 2
+    for index, depth in layers:
+        x += length * depth / total
+        end = m.ring((0, 0, 0), 0, section, x)
+        hue = "#c2dfe4" if index >= threshold else "#586472"
+        m.join(previous, end, hue, alpha=177, gloss=.9, double=True)
+        previous = end
+    m.face(previous, "#c5dde1", alpha=110, double=True)
+
+
+def _prism(m, part, bottom):
+    length = part.get("length", 1.35)
+    width = part.get("width", 1.35)
+    h = part.get("height", .84)
+    footprint = np.asarray(part.get("triangle", part.get("polygon", (
+        (-length / 2, -width / 2), (length / 2, -width / 2), (-length / 2, width / 2)
+    ))), float)
+    # Mount the prism below its glass centroid so two facing wedges can sit side by side.
+    cx, cy = footprint.mean(axis=0)
+    _stand(m, bottom, -h / 2 - .06, x=cx)
+    m.plate((cx, cy, -h / 2 - .04), 2,
+            (max(.35, np.ptp(footprint[:, 0]) * .64), max(.32, np.ptp(footprint[:, 1]) * .62)),
+            .085, .06, GRAPHITE)
+    centre = np.array([cx, cy])
+    rings = [np.column_stack([centre + (footprint - centre) * size, np.full(len(footprint), z)])
+             for z, size in ((-h / 2, .975), (-h / 2 + .018, 1),
+                             (h / 2 - .018, 1), (h / 2, .975))]
+    glass = part.get("tone", "#bdd8de")
+    for index, (a, b) in enumerate(zip(rings, rings[1:])):
+        m.join(a, b, glass, alpha=65 if index == 1 else 150, gloss=1.0, double=True)
+    m.face(rings[0][::-1], glass, alpha=52, double=True)
+    m.face(rings[-1], glass, alpha=69, gloss=.9, double=True)
+
+
 def _round_optic(m, part, bottom):
     kind = part["kind"]
     r = part.get(
@@ -571,6 +621,11 @@ def part_surfaces(part, hue):
     kind = part["kind"]
     if kind == "laser":
         _laser(m, bottom, hue)
+    elif kind == "marker":
+        r = part["radius"]
+        theta = np.linspace(-np.pi / 2, np.pi / 2, 13)
+        m.turned((0, 0, 0), 2, list(zip(r * np.sin(theta), r * np.cos(theta))),
+                 part["tone"], n=24)
     elif kind == "screen":
         _receiver(m, part, bottom)
     elif kind == "detector":
@@ -579,6 +634,10 @@ def part_surfaces(part, hue):
         _aperture(m, part, bottom, hue)
     elif kind in ("cell", "crystal", "sample", "splitter"):
         _optical_block(m, part, bottom)
+    elif kind == "prism":
+        _prism(m, part, bottom)
+    elif kind == "filmstack":
+        _film_stack(m, part, bottom)
     elif kind in ("chip", "ring"):
         length, w, h = (
             part.get("length", 3.0),

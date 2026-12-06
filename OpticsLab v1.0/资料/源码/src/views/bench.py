@@ -10,7 +10,7 @@ import time
 from functools import lru_cache
 
 import numpy as np
-from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
+from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import (
     QColor,
     QImage,
@@ -31,6 +31,21 @@ def _color(value, alpha=255):
     c = QColor(value)
     c.setAlpha(max(0, min(255, int(alpha))))
     return c
+
+
+@lru_cache(maxsize=256)
+def _path_pens(hue, width, power):
+    light = math.sqrt(max(0, min(1, power)))
+    return tuple(QPen(_color(hue, alpha * light), width * weight, Qt.SolidLine, Qt.RoundCap)
+                 for weight, alpha in ((1.9, 38), (1, 215)))
+
+
+def _same_part(previous, current):
+    """Compare all mesh inputs, including receiver pixels, without retaining past frames."""
+    if previous.keys() != current.keys():
+        return False
+    return all(np.array_equal(value, previous[key]) if isinstance(value, np.ndarray)
+               else value == previous[key] for key, value in current.items())
 
 
 @lru_cache(maxsize=1)
@@ -105,19 +120,27 @@ class Camera:
 class BenchView(QWidget):
     """Native viewport. Drag to orbit, scroll to dolly, double-click to home."""
 
+    parameterDragged = pyqtSignal(str, float)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.scene = {}
         self.mesh = []
+        self._parts = []
+        self._projection = None
+        self._table_frame = None
         self.key = None
         self._cache = None
         self._motion = []
         self._pressed = None
+        self._drag = None
+        self._params = {}
         self._phase = 0.0
         self._last_tick = time.monotonic()
         self.playing = True
         self.timer = QTimer(self)
-        self.timer.setInterval(42)
+        self.timer.setTimerType(Qt.PreciseTimer)
+        self.timer.setInterval(16)
         self.timer.timeout.connect(self._tick)
         self.setMinimumHeight(215)
         self.setCursor(Qt.OpenHandCursor)
@@ -125,14 +148,28 @@ class BenchView(QWidget):
         self.reset_camera()
 
     def set_experiment(self, key, params, result):
-        self.scene = scene_for(key, params, result)
+        scene = scene_for(key, params, result)
+        hue = scene.get("beam_color", "#ffffff")
+        old_parts = self._parts if key == self.key and hue == self.scene.get("beam_color") else []
+        parts = []
+        for i, part in enumerate(scene["parts"]):
+            if i < len(old_parts) and _same_part(old_parts[i][0], part):
+                parts.append(old_parts[i])
+            else:
+                parts.append((part, part_surfaces(part, hue)))
+        if len(parts) != len(self._parts) or any(a is not b for a, b in zip(parts, self._parts)):
+            self._parts = parts
+            self._pack_mesh()
+            self._projection = None
+        self.scene = scene
+        self._params = params
         self.key = key
-        beam_color = self.scene.get("beam_color", "#ffffff")
-        self.mesh = [
-            surface
-            for part in self.scene["parts"]
-            for surface in part_surfaces(part, beam_color)
-        ]
+        self._cache = None
+        self.update()
+        self._sync_timer()
+
+    def _pack_mesh(self):
+        self.mesh = [surface for _, surfaces in self._parts for surface in surfaces]
         self._counts = np.fromiter((len(s.vertices) for s in self.mesh), int)
         self._offsets = np.r_[0, np.cumsum(self._counts)]
         self._vertices = np.concatenate([s.vertices for s in self.mesh])
@@ -143,9 +180,6 @@ class BenchView(QWidget):
         self._albedo = np.array([s.rgb for s in self.mesh])
         self._gloss = np.array([s.gloss for s in self.mesh])
         self._two_sided = np.array([s.double for s in self.mesh])
-        self._cache = None
-        self.update()
-        self._sync_timer()
 
     def set_playing(self, playing):
         self.playing = bool(playing)
@@ -184,15 +218,40 @@ class BenchView(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self._pressed = event.pos()
+            self._drag = self.pick_handle(event.pos())
             self.setCursor(Qt.ClosedHandCursor)
             event.accept()
         else:
             super().mousePressEvent(event)
 
+    def pick_handle(self, pos):
+        """Use the local projected rail direction to move a part in physical units."""
+        camera = Camera(self.azimuth, self.elevation, self.zoom, self.width(), self.height())
+        point = np.array([pos.x(), pos.y()])
+        nearest = 16.0
+        selection = None
+        for key, anchor, scale in self.scene.get("handles", []):
+            anchor = np.asarray(anchor)
+            axis = np.array([scale, 0, 0] if np.isscalar(scale) else scale, dtype=float)
+            step = 0.05 / max(np.linalg.norm(axis), 1e-12)
+            coords, _ = camera.project([anchor, anchor + axis * step])
+            gap = np.linalg.norm(point - coords[0])
+            direction = (coords[1] - coords[0]) / step
+            if gap < nearest and np.linalg.norm(direction) > 1e-6:
+                nearest = gap
+                selection = key, self._params[key], direction
+        return selection
+
     def mouseMoveEvent(self, event):
         if self._pressed is None:
             return
         delta = event.pos() - self._pressed
+        if self._drag is not None:
+            key, initial, direction = self._drag
+            movement = np.dot([delta.x(), delta.y()], direction) / np.dot(direction, direction)
+            self.parameterDragged.emit(key, initial + movement)
+            event.accept()
+            return
         self._pressed = event.pos()
         self.azimuth = (self.azimuth - delta.x() * 0.45) % 360
         self.elevation = float(np.clip(self.elevation + delta.y() * 0.32, 6, 76))
@@ -201,6 +260,7 @@ class BenchView(QWidget):
 
     def mouseReleaseEvent(self, event):
         self._pressed = None
+        self._drag = None
         self.setCursor(Qt.OpenHandCursor)
         super().mouseReleaseEvent(event)
 
@@ -289,21 +349,31 @@ class BenchView(QWidget):
 
     def _draw_static(self):
         w, h = self.width(), self.height()
-        # Cache at device resolution for text and tessellated metal highlights.
         ratio = min(1.6, self.devicePixelRatioF())
-        canvas = QImage(
-            max(1, round(w * ratio)), max(1, round(h * ratio)), QImage.Format_RGB32
-        )
-        canvas.setDevicePixelRatio(ratio)
+        view = (self.azimuth, self.elevation, self.zoom, w, h, ratio)
+        camera = Camera(*view[:5])
+        shadows = tuple((part["pos"][:2], part["kind"] == "laser") for part, _ in self._parts)
+        table_key = (view, shadows)
+        hints = QPainter.Antialiasing | QPainter.SmoothPixmapTransform
+        if self._table_frame is None or table_key != self._table_frame[0]:
+            base = QImage(max(1, round(w * ratio)), max(1, round(h * ratio)), QImage.Format_RGB32)
+            base.setDevicePixelRatio(ratio)
+            base.fill(Qt.black)
+            p = QPainter(base)
+            p.setRenderHints(hints)
+            self._table(p, camera)
+            p.end()
+            self._table_frame = (table_key, base)
+        canvas = self._table_frame[1].copy()
         p = QPainter(canvas)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        p.fillRect(QRectF(0, 0, w, h), Qt.black)
-        camera = Camera(self.azimuth, self.elevation, self.zoom, w, h)
-        self._table(p, camera)
-        queue = []
-        occluders = []
-        if self.mesh:
-            self._project_mesh(camera, queue, occluders)
+        p.setRenderHints(hints)
+        if self._projection is None or self._projection[0] != view:
+            faces, occluders = [], []
+            if self.mesh:
+                self._project_mesh(camera, faces, occluders)
+            self._projection = (view, faces, occluders)
+        _, faces, occluders = self._projection
+        queue = faces.copy()  # moving curves share the same depth sort as stationary faces
         for beam in self.scene.get("beams", []):
             a, b = np.asarray(beam["a"], float), np.asarray(beam["b"], float)
             # Split the light into short elements so intervening optics correctly occlude it.
@@ -325,6 +395,9 @@ class BenchView(QWidget):
             if len(points) < 2 or path.get("power", 1) <= 0:
                 continue
             coords, depth = camera.project(points)
+            pens = _path_pens(path.get("color", "#ffffff"), path.get("width", 1.6),
+                              path.get("power", 1))
+            line = [QPointF(float(x), float(y)) for x, y in coords]
             # A track on a chip face must be painted after its substrate even
             # when its back half lies beyond the face's centroid in this view.
             substrate = next(
@@ -356,7 +429,7 @@ class BenchView(QWidget):
                             else (depth[i] + depth[i + 1]) / 2
                         ),
                         "path",
-                        (coords[i : i + 2], path),
+                        (line[i], line[i + 1], pens),
                     )
                 )
         for _, mode, item in sorted(queue, key=lambda q: q[0]):
@@ -388,20 +461,10 @@ class BenchView(QWidget):
             elif mode == "beam":
                 self._beam(p, *item, camera)
             else:
-                coords, path = item
-                hue = path.get("color", "#ffffff")
-                power = math.sqrt(float(np.clip(path.get("power", 1), 0, 1)))
-                for width, alpha in [(1.9, 38), (1, 215)]:
-                    stroke = path.get("width", 1.6) * width
-                    p.setPen(
-                        QPen(
-                            _color(hue, alpha * power),
-                            stroke,
-                            Qt.SolidLine,
-                            Qt.RoundCap,
-                        )
-                    )
-                    p.drawLine(QPointF(*coords[0]), QPointF(*coords[1]))
+                start, end, pens = item
+                for pen in pens:
+                    p.setPen(pen)
+                    p.drawLine(start, end)
         self._prepare_motion(camera, occluders)
         self._labels(p, camera)
         p.end()

@@ -55,7 +55,7 @@ class LessonPage(QWidget):
     def __init__(self, experiment, readings, go_back):
         super().__init__()
         content = LESSONS[experiment.key]
-        derivation, parameters, example, limits = SECTIONS[experiment.key]
+        derivation, *sections = SECTIONS[experiment.key]
         page = QVBoxLayout(self)
         page.setContentsMargins(0, 0, 0, 0)
         page.setSpacing(14)
@@ -73,9 +73,6 @@ class LessonPage(QWidget):
         contents.setMenu(menu)
         top.addWidget(contents)
         top.addStretch()
-        source = text(experiment.source, "lessonSource")
-        source.setWordWrap(False)
-        top.addWidget(source)
         page.addLayout(top)
         scroll = QScrollArea()
         scroll.setObjectName("lessonScroll")
@@ -94,7 +91,6 @@ class LessonPage(QWidget):
         flow = QVBoxLayout(article)
         flow.setContentsMargins(0, 0, 0, 0)
         flow.setSpacing(7)
-        flow.addWidget(text("现象讲解", "lessonSource"))
         flow.addWidget(text(experiment.name, "lessonTitle"))
         flow.addWidget(text(content.lead, "lessonLead"))
         flow.addWidget(text(content.mechanism, "lessonBody"))
@@ -135,9 +131,8 @@ class LessonPage(QWidget):
             eq_layout.addWidget(Formula(expression, caption))
             eq_layout.addWidget(text(caption, "formulaCaption"))
         flow.addWidget(equations)
-        add_section(parameters)
-        add_section(example)
-        add_section(limits)
+        for section in sections:
+            add_section(section)
         add_heading("回到光学台验证")
         flow.addWidget(text(content.takeaway, "lessonBody"))
         flow.setAlignment(Qt.AlignTop)

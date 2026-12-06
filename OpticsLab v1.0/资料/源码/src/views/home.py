@@ -1,176 +1,142 @@
-"""The laboratory entrance and its interactive reflected-light plate."""
+"""The entrance to the lab, with a vector study of elliptically polarized light."""
 
-import numpy as np
+import math
+
 from PyQt5.QtCore import QPointF, QRectF, QSize, Qt
-from PyQt5.QtGui import QColor, QFont, QImage, QPainter, QPen
-from PyQt5.QtWidgets import (
-    QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
-)
+from PyQt5.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PyQt5.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+                             QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
-from .. import VERSION
 from ..experiments import THEMES
-from ..experiments.interference import newton_intensity
-from .bench_scenes import wavelength_colour
 from .icons import icon
 from .style import ui_font
 
 
-def label(value, role):
-    item = QLabel(value)
-    item.setObjectName(role)
-    return item
+class PolarizationMark(QWidget):
+    """Project the transverse field of a polarized wave packet onto the page."""
 
-
-class RingPlate(QWidget):
-    """Resample the same radial intensity function used by the Newton bench."""
-
-    def __init__(self, radius):
+    def __init__(self):
         super().__init__()
-        self.radius = radius
-        self.wavelength = 532
-        self.raster = None
-        self.setMinimumSize(180, 142)
+        self.setMinimumSize(280, 185)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setAccessibleName("牛顿环反射光强预览")
-
-    def set_wavelength(self, value):
-        self.wavelength = value
-        self.raster = None
-        self.update()
-
-    def resizeEvent(self, event):
-        self.raster = None
-        super().resizeEvent(event)
+        self.setAccessibleName("椭圆偏振光波包")
 
     def paintEvent(self, event):
-        w, h = self.width(), self.height()
-        scale = h / 3.6  # logical pixels per millimetre
-        if self.raster is None:
-            density = min(self.devicePixelRatioF(), 2)
-            y, x = np.ogrid[:round(h * density), :round(w * density)]
-            r2 = ((x / density - w * .53) ** 2 + (y / density - h * .49) ** 2) / scale**2
-            signal = newton_intensity(r2, self.wavelength, self.radius, 0)
-            # Smooth visual falloff at the edge of the illuminated field.
-            signal = np.sqrt(signal) * np.exp(-r2 / 3.0)
-            hue = QColor(wavelength_colour(self.wavelength)).getRgb()[:3]
-            pixels = np.ascontiguousarray((signal[..., None] * hue).astype("uint8"))
-            self.raster = QImage(pixels.data, pixels.shape[1], pixels.shape[0],
-                                 pixels.strides[0], QImage.Format_RGB888).copy()
         p = QPainter(self)
-        p.drawImage(self.rect(), self.raster)
-        p.setPen(QPen(Qt.white, 1))
-        p.setFont(ui_font(11))
-        x0, y0 = w - 20 - scale / 2, h - 18
-        p.drawLine(QPointF(x0, y0), QPointF(w - 20, y0))
-        for pos in (x0, w - 20):
-            p.drawLine(QPointF(pos, y0 - 3), QPointF(pos, y0 + 3))
-        p.drawText(QRectF(w - 97, y0 - 22, 78, 18), Qt.AlignRight, "0.5 mm")
+        p.setRenderHint(QPainter.Antialiasing)
+        scale = min(self.width() / 540, self.height() / 295)
+        p.translate(self.width() / 2, self.height() / 2)
+        p.scale(scale, scale)
+        p.rotate(-12)
+
+        def field(t, radial=1):
+            phase = math.tau * (2.7 * t + 0.085)
+            envelope = math.exp(-((t - 0.52) / 0.38) ** 2)
+            # Project an ellipse in the transverse plane; the envelope tapers both ends.
+            return QPointF((t - .5) * 452 + radial * envelope * 38 * math.cos(phase),
+                           radial * envelope * 99 * math.sin(phase))
+
+        def line(radial):
+            path = QPainterPath(field(0, radial))
+            for i in range(1, 301):
+                path.lineTo(field(i / 300, radial))
+            return path
+
+        p.setPen(QPen(QColor(83, 83, 83), .8, Qt.DashLine))
+        p.drawLine(QPointF(-256, 0), QPointF(253, 0))
+        p.setPen(QPen(QColor(245, 245, 245, 110), 1))
+        p.drawLine(QPointF(246, -3), QPointF(253, 0))
+        p.drawLine(QPointF(246, 3), QPointF(253, 0))
+        # The opposing edge and transverse rulings define a twisted field ribbon.
+        for i in range(125):
+            t = i / 124
+            depth = .5 + .5 * math.cos(math.tau * (2.7 * t + .085))
+            p.setPen(QPen(QColor(235, 235, 235, round(45 + 111 * depth)), .85))
+            p.drawLine(field(t, -1), field(t))
+        for radial in (-1, -.65, .65, 1):
+            rim = QLinearGradient(-235, 0, 235, 0)
+            strength = 252 if radial == 1 else 165 if radial == -1 else 57
+            for u, alpha in ((0, .14), (.18, .75), (.5, 1), (.82, .82), (1, .18)):
+                rim.setColorAt(u, QColor(255, 255, 255, round(strength * alpha)))
+            p.setPen(QPen(rim, 1.8 if radial == 1 else 1))
+            p.drawPath(line(radial))
+        p.end()
 
 
 class ThemeButton(QPushButton):
     def __init__(self, theme, enter):
         super().__init__()
         self.theme = theme
-        self.symbol = icon(theme.key, size=28)
+        self.symbol = icon(theme.key, size=30)
         self.setObjectName("homeTheme")
-        self.setAccessibleName(f"{theme.name}，{len(theme.experiments)} 项实验")
+        self.setAccessibleName(theme.name)
         self.setToolTip("、".join(e.name for e in theme.experiments))
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(77)
+        self.setFixedHeight(73)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.clicked.connect(lambda: enter(theme))
 
     def sizeHint(self):
-        return QSize(182, 77)
+        return QSize(190, 73)
 
     def paintEvent(self, event):
         super().paintEvent(event)
         p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        self.symbol.paint(p, 18, (self.height() - 30) // 2, 30, 30)
+        p.setFont(ui_font(17, QFont.Medium))
         p.setPen(Qt.white)
-        self.symbol.paint(p, 15, 24, 28, 28)
-        p.setFont(ui_font(16, QFont.DemiBold))
-        p.drawText(QRectF(54, 10, self.width() - 78, 30), Qt.AlignVCenter, self.theme.name)
-        p.setFont(ui_font(11))
-        p.drawText(QRectF(55, 39, self.width() - 68, 24), Qt.AlignVCenter,
-                   f"{self.theme.chapters}   ·   {len(self.theme.experiments)} 项实验")
-        p.drawText(QRectF(self.width() - 27, 12, 16, 25), Qt.AlignCenter, "↗")
+        p.drawText(QRectF(64, 0, self.width() - 99, self.height()), Qt.AlignVCenter, self.theme.name)
+        x, y = self.width() - 23, self.height() / 2
+        p.setPen(QPen(QColor(255, 255, 255, 163), 1.2))
+        p.drawLine(QPointF(x - 3, y - 4), QPointF(x + 1, y))
+        p.drawLine(QPointF(x + 1, y), QPointF(x - 3, y + 4))
+        p.end()
 
 
 class HomePage(QScrollArea):
-    def __init__(self, enter, start_plate):
+    def __init__(self, enter, back=None):
         super().__init__()
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setAccessibleName("物理光学实验室主页")
+        self.setAccessibleName("专题实验库")
         body = QWidget()
         body.setObjectName("homePage")
         outer = QHBoxLayout(body)
-        outer.setContentsMargins(20, 10, 20, 18)
+        outer.setContentsMargins(35, 16, 35, 24)
         content = QWidget()
-        content.setMaximumWidth(1100)
+        content.setMaximumWidth(1070)
         outer.addWidget(content)
         col = QVBoxLayout(content)
-        col.setSpacing(14)
         col.setContentsMargins(0, 0, 0, 0)
-        mast = QHBoxLayout()
-        mast.addWidget(label("OPTICSLAB   /   PHYSICAL OPTICS", "homeKicker"))
-        mast.addStretch()
-        mast.addWidget(label(f"物理光学实验室     v{VERSION}", "homeSmall"))
-        col.addLayout(mast)
+        col.setSpacing(17)
+        if back is not None:
+            go_back = QPushButton("返回自由光学台")
+            go_back.setObjectName("quiet")
+            go_back.setCursor(Qt.PointingHandCursor)
+            go_back.clicked.connect(back)
+            col.addWidget(go_back, 0, Qt.AlignLeft)
+        col.addStretch(2)
+        hero = QHBoxLayout()
+        hero.setSpacing(14)
+        words = QVBoxLayout()
+        words.setSpacing(0)
+        words.addStretch()
+        brand = QLabel("OpticsLab")
+        brand.setObjectName("homeTitle")
+        words.addWidget(brand)
+        subject = QLabel("专题实验库")
+        subject.setObjectName("homeSubject")
+        words.addWidget(subject)
+        words.addStretch()
+        hero.addLayout(words, 3)
+        hero.addWidget(PolarizationMark(), 5)
+        col.addLayout(hero, 4)
         rule = QFrame()
         rule.setObjectName("rule")
         rule.setFixedHeight(1)
         col.addWidget(rule)
-
-        hero = QFrame()
-        hero.setObjectName("homeHero")
-        split = QHBoxLayout(hero)
-        split.setSpacing(12)
-        split.setContentsMargins(22, 16, 13, 16)
-        copy = QVBoxLayout()
-        copy.setSpacing(7)
-        copy.addStretch()
-        copy.addWidget(label("反射干涉   /   NEWTON’S RINGS", "homeKicker"))
-        copy.addWidget(label("牛顿环", "homeTitle"))
-        desc = label("透镜与平板之间的空气膜，如何把一道单色光变成一圈圈明暗相间的圆环？", "homeLead")
-        desc.setWordWrap(True)
-        copy.addWidget(desc)
-        copy.addSpacing(4)
-        self.plate = RingPlate(next(e for t in THEMES for e in t.experiments if e.key == "newton").defaults()["r"])
-        switches = QHBoxLayout()
-        switches.setSpacing(5)
-        self.wavelengths = QButtonGroup(self)
-        for wavelength in (450, 532, 635):
-            b = QPushButton(f"{wavelength} nm")
-            b.setObjectName("homeWave")
-            b.setAccessibleName(f"用 {wavelength} 纳米光照明")
-            b.setCheckable(True)
-            b.setChecked(wavelength == self.plate.wavelength)
-            b.setCursor(Qt.PointingHandCursor)
-            self.wavelengths.addButton(b, wavelength)
-            b.clicked.connect(lambda checked, v=wavelength: self.plate.set_wavelength(v))
-            switches.addWidget(b)
-        switches.addStretch()
-        copy.addLayout(switches)
-        self.open_feature = QPushButton("进入牛顿环实验    →")
-        self.open_feature.setObjectName("primary")
-        self.open_feature.setCursor(Qt.PointingHandCursor)
-        self.open_feature.clicked.connect(lambda: start_plate(self.plate.wavelength))
-        copy.addWidget(self.open_feature, 0, Qt.AlignLeft)
-        copy.addStretch()
-        split.addLayout(copy, 4)
-        split.addWidget(self.plate, 5)
-        hero.setMinimumHeight(238)
-        hero.setMaximumHeight(335)
-        col.addWidget(hero, 4)
-
-        section = QHBoxLayout()
-        section.addWidget(label("按主题进入实验", "homeSection"))
-        section.addStretch()
-        section.addWidget(label(f"{len(THEMES)} 个主题    /    {sum(len(t.experiments) for t in THEMES)} 项实验", "homeSmall"))
-        col.addLayout(section)
         grid = QGridLayout()
         grid.setSpacing(10)
         self.tiles = []
@@ -179,5 +145,5 @@ class HomePage(QScrollArea):
             self.tiles.append(tile)
             grid.addWidget(tile, idx // 3, idx % 3)
         col.addLayout(grid)
-        col.addStretch(1)
+        col.addStretch(3)
         self.setWidget(body)

@@ -55,30 +55,21 @@ QScrollArea#lessonScroll, QWidget#lessonBodyArea { background:#000; }
 QWidget#rail { border-right:1px solid #343434; }
 QLabel { border:0; background:transparent; }
 QLabel#brand { font:600 24px 'Segoe UI'; }
-QLabel#brandSub,QLabel#railcap,QLabel#crumb,QLabel#source,QLabel#lessonSource,
-QLabel#metricLabel,QLabel#scale,QLabel#status,QLabel#railFoot { font-size:12px; }
-QLabel#railcap { padding-bottom:4px; }
-QLabel#title { font-size:31px; font-weight:600; }
-QLabel#description, QLabel#muted, QLabel#choiceTag { font-size:14px; }
+QLabel#metricLabel,QLabel#scale,QLabel#status { font-size:12px; }
+QLabel#muted { font-size:14px; }
 QLabel#section { font-size:17px; font-weight:600; }
-QLabel#accent,QLabel#param { font-size:13px; font-weight:500; }
+QLabel#param { font-size:13px; font-weight:500; }
 QLabel#metricValue { font-family:'Segoe UI','Noto Sans SC','Microsoft YaHei UI'; font-size:22px; font-weight:600; }
 QLabel#lessonTitle { font-size:25px; font-weight:600; }
 QLabel#lessonLead { font-size:14px; font-weight:500; }
 QLabel#lessonBody { font-size:13px; }
 QLabel#lessonHeading { font-size:16px; font-weight:600; }
 QLabel#formulaCaption,QLabel#lessonReadings { font-size:12px; }
-QLabel#lessonSource { font-size:11px; }
 QWidget#homePage { background:#000; }
-QFrame#homeHero { background:#000; border:1px solid #343434; border-radius:10px; }
-QLabel#homeKicker { font-family:'Segoe UI','Microsoft YaHei UI'; font-weight:600; font-size:12px; }
-QLabel#homeSmall { font-size:12px; }
-QLabel#homeTitle { font-size:44px; font-weight:600; }
-QLabel#homeLead { font-size:14px; }
-QLabel#homeSection { font-size:21px; font-weight:600; }
+QLabel#homeTitle { font-family:'Segoe UI'; font-weight:600; font-size:70px; }
+QLabel#homeSubject { font-size:21px; }
 QPushButton#homeTheme { background:#170f20; border:1px solid #47334e; border-radius:7px; }
 QPushButton#homeTheme:hover,QPushButton#homeTheme:focus { background:#2e1a40; border-color:#ac8bbc; }
-QPushButton#homeWave { padding:3px 8px; font:12px 'Segoe UI'; }
 QPushButton#lessonContents { padding-right:20px; }
 QFrame#railLine,QFrame#rule,QFrame#lessonRule { background:#343434; max-height:1px; border:none; }
 QFrame#card,QFrame#equationBox { background:#080808; border:1px solid #333; border-radius:8px; }
@@ -104,7 +95,6 @@ QPushButton#nav { text-align:left; padding-left:12px; font-size:14px; }
 QPushButton#tab,QPushButton#viewTab { padding:5px 10px; }
 QPushButton#primary { font-size:14px; font-weight:600; background:#42235e; border:1px solid #81559c; padding:8px 12px; }
 QPushButton#primary:hover { background:#512c6e; }
-QPushButton#more { text-align:left; }
 QPushButton:focus,QPushButton#primary:focus,QComboBox:focus,QDoubleSpinBox:focus,QPlainTextEdit:focus,QListWidget:focus { border:1px solid #fff; }
 QScrollArea { border:0; background:transparent; }
 QScrollBar:vertical, QScrollBar:horizontal { border:0; background:#080808; margin:0; }

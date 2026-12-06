@@ -8,6 +8,7 @@ from PyQt5.QtWidgets import QApplication, QLabel, QPushButton, QScrollArea
 
 from src.desktop import Window, make_app
 from src.experiments import THEMES
+from src.lesson_notes import guide_reading
 from src.views.lesson import Formula
 
 
@@ -40,8 +41,28 @@ class LessonNavigation(unittest.TestCase):
                     guide.back.click()
                     self.app.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def test_waveguide_and_cavity_pages_use_their_own_current_readings(self):
+        """Older versions registered three guides in two different dictionaries."""
+        entries = {experiment.key: (theme, experiment) for theme in THEMES
+                   for experiment in theme.experiments}
+        for key, sections in guide_reading.SECTIONS.items():
+            with self.subTest(experiment=key):
+                theme, experiment = entries[key]
+                self.window.select(theme, experiment)
+                self.window.lesson_button.click()
+                page = self.window.lesson_page
+                self.assertEqual(page.findChild(QLabel, "lessonLead").text(),
+                                 guide_reading.LESSONS[key][0])
+                menu = page.findChild(QPushButton, "lessonContents").menu()
+                titles = [action.text() for action in menu.actions()]
+                for heading, _ in sections:
+                    self.assertIn(heading, titles)
+                page.back.click()
+                self.app.sendPostedEvents(None, QEvent.DeferredDelete)
+
     def test_return_retains_camera_and_updated_reading(self):
         window = self.window
+        window.show_library()
         window.home_page.tiles[2].click()
         window.show()
         window.activateWindow()
@@ -74,6 +95,7 @@ class LessonNavigation(unittest.TestCase):
         window = self.window
         window.resize(900, 600)
         window.show()
+        window.show_library()
         window.home_page.tiles[2].click()
         window.lesson_button.click()
         self.app.processEvents()

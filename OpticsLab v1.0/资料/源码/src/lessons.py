@@ -5,6 +5,24 @@ is separate so Chinese prose and mathematical notation can use different fonts.
 """
 
 from dataclasses import dataclass
+from .lesson_notes.wave_matter_reading import OVERVIEWS as WAVE_MATTER
+from .lesson_notes.wave_solver_reading import OVERVIEWS as WAVE_SOLVERS
+from .lesson_notes.measure_reading import LESSONS as INTERFACE_MEASUREMENTS
+from .lesson_notes.nearfield_reading import LESSONS as NEAR_FIELD
+from .lesson_notes.film_reading import LESSONS as FILMS
+from .lesson_notes.coherence_reading import LESSONS as COHERENCE
+from .lesson_notes.surface_reading import LESSONS as SURFACE
+from .lesson_notes.spectral_reading import LESSONS as SPECTRAL
+from .lesson_notes.heterodyne_reading import LESSONS as HETERODYNE
+from .lesson_notes.aperture_reading import LESSONS as APERTURE
+from .lesson_notes.propagation_reading import LESSONS as PROPAGATION
+from .lesson_notes.imaging_reading import LESSONS as DIFFRACTION_IMAGING
+from .lesson_notes.holography_reading import LESSONS as HOLOGRAPHY
+from .lesson_notes.vector_reading import LESSONS as VECTOR
+from .lesson_notes.crystal_workshop_reading import LESSONS as CRYSTALS
+from .lesson_notes.polar_measure_reading import LESSONS as POLAR_MEASURE
+from .lesson_notes.active_polar_reading import LESSONS as ACTIVE_POLAR
+from .lesson_notes.guide_reading import LESSONS as GUIDED_OPTICS
 
 
 @dataclass(frozen=True)
@@ -16,6 +34,11 @@ class Lesson:
 
 
 LESSONS: dict[str, Lesson] = {
+    **{key: Lesson(*parts) for key, parts in
+       (WAVE_MATTER | WAVE_SOLVERS | INTERFACE_MEASUREMENTS | NEAR_FIELD | FILMS
+        | COHERENCE | SURFACE | SPECTRAL | HETERODYNE | APERTURE | PROPAGATION
+        | DIFFRACTION_IMAGING | HOLOGRAPHY | VECTOR | CRYSTALS | POLAR_MEASURE | ACTIVE_POLAR
+        | GUIDED_OPTICS).items()},
     "wave": Lesson(
         "平面波的波峰排成平行直线。点光源的球面波在经过光源的截面上呈同心圆。",
         "同时达到振动峰值的位置具有相同的相位。固定一个位置看，电场每经过一个周期便重复一次。"
@@ -233,47 +256,5 @@ LESSONS: dict[str, Lesson] = {
              "把两种本征波在同一波法线方向推进相同距离 L，折射率差就转化为相对相位。用两项折射率读数可以预测给定厚度的相位延迟。"),
         ),
         "取 nₒ = 1.65、nₑ = 1.48，将角度从 0° 调至 90°。起初截面为圆，随后两个半轴分开，非寻常光折射率降至 1.48。",
-    ),
-    "slab": Lesson(
-        "平板波导只支持离散的横向场形。芯层变薄时，高阶模式会依次截止。",
-        "一个束缚模式必须同时满足芯层中的波动方程、两个界面的场连续条件和包层中的指数衰减。"
-        "固定芯层折射率 1.50 和包层折射率 1.45 后，芯厚与波长决定有多少个横向场形能满足这些条件。",
-        (
-            (r"V=\frac{\pi d}{\lambda_0}\sqrt{n_{\rm core}^2-n_{\rm clad}^2}",
-             "d 是芯层全厚，λ₀ 是真空波长。本实验以半芯厚作为归一化长度。"),
-            (r"V>\frac{m\pi}{2},\qquad n_{\rm clad}<n_{\rm eff}<n_{\rm core}",
-             "第 m 阶束缚 TE 模式需高于其截止值，nₑff 表示沿波导传播的有效折射率。"),
-            (r"d_{{\rm c},m}=\frac{m\lambda_0}{2\sqrt{n_{\rm core}^2-n_{\rm clad}^2}}",
-             "由截止条件反解芯层全厚。给定波长后，先算出第 m 阶的截止厚度，再用厚度滑块从两侧逼近。"),
-        ),
-        "在 850 nm 下选 TE₁。将芯厚从 1.80 μm 降至 1.00 μm，会越过约 1.11 μm 的截止厚度。此时改选 TE₀，仍可看到基模。",
-    ),
-    "coupler": Lesson(
-        "只向一根波导注入光，旁边的另一根也会逐渐变亮。沿传播方向，两者的功率可以反复交换。",
-        "两根波导靠近时，各自伸入包层的场发生重叠。传播常数匹配时，沿程的耦合贡献持续同相，"
-        "功率可全部转移。存在失配时，不同位置贡献的相位逐渐错开，最大转移率下降。",
-        (
-            (r"\Omega=\sqrt{\kappa^2+\left(\frac{\Delta\beta}{2}\right)^2}",
-             "κ 是耦合系数，Δβ 是两根波导的传播常数之差，两者的单位均为 mm⁻¹。"),
-            (r"\frac{P_2(z)}{P_{\rm in}}=\left(\frac{\kappa}{\Omega}\right)^2\sin^2(\Omega z)",
-             "z 为传播距离。两条波导无损，任一截面上两端口的功率之和均为输入功率。"),
-            (r"z_{\rm peak}=\frac{\pi}{2\Omega},\qquad \eta_{\rm max}=\frac{\kappa^2}{\Omega^2}",
-             "第一个峰的位置由正弦项何时达到 1 决定。峰高由前面的系数决定，分别对应面板上的首个转移峰和最大转移率。"),
-        ),
-        "取耦合系数 1.00 mm⁻¹。将失配从 0 改为 2.00 mm⁻¹，第二根波导可获得的最大功率由输入功率的全部降到一半。",
-    ),
-    "ring": Lesson(
-        "微环在特定频率储存光能。共振时，即使环内很亮，直通端也可以几乎完全变暗。",
-        "通过耦合区后，沿直波导前进的光与从微环返回的光在出口叠加。"
-        "当环内一周的损耗与耦合条件匹配时，这两路场在共振处等幅反相，形成临界耦合。",
-        (
-            (r"T=\left|\frac{t-ae^{i\phi}}{1-ate^{i\phi}}\right|^2,\qquad t=\sqrt{1-K}",
-             "K 是功率耦合比，a 是环程场透过率，t 是耦合器的直通场系数。φ 是环程相位。"),
-            (r"T_{\rm res}=\left(\frac{t-a}{1-at}\right)^2",
-             "共振时 φ 为整周。t 与 a 相等时，直通端透过率恰好为零。"),
-            (r"\Delta\nu_{\rm FSR}=\frac{c}{2\pi R n_{\rm g}}",
-             "环周长是 2πR，群折射率 nɡ 决定一周群延迟。频率失谐每增加一个自由光谱范围，环程相位便再积累一整周。"),
-        ),
-        "设环程场透过率为 0.90、频率失谐为 0 GHz。把功率耦合比调到 0.19，可同时看到直通端熄灭与环内场增强。",
     ),
 }

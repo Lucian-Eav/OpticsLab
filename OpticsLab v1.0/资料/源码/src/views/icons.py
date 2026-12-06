@@ -30,10 +30,28 @@ def icon(kind, colour="#ffffff", size=24):
         p.drawPath(path)
 
     if kind == "brand":
+        p.setBrush(QColor("#080808"))
+        p.setPen(QPen(QColor("#555555"), .7))
+        p.drawRoundedRect(QRectF(.8, .8, 24.4, 24.4), 6, 6)
+        p.translate(13, 13)
+        p.rotate(-17)
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(Qt.white, 1.5))
-        for i in range(3):
-            p.drawEllipse(QRectF(4 + i * 3, 5, 11, 16))
+
+        def edge(t, side):
+            phase = math.tau * (1.35 * t + .06)
+            r = side * math.sin(math.pi * t) ** .75
+            return QPointF(23 * (t - .5) + 1.8 * r * math.cos(phase), 8 * r * math.sin(phase))
+
+        p.setPen(QPen(QColor("#989898"), .7))
+        for i in range(1, 15):
+            t = i / 15
+            p.drawLine(edge(t, -1), edge(t, 1))
+        for side in (-1, 1):
+            p.setPen(QPen(QColor("#c1c1c1") if side < 0 else Qt.white, 1.25))
+            path = QPainterPath(edge(0, side))
+            for i in range(1, 61):
+                path.lineTo(edge(i / 60, side))
+            p.drawPath(path)
     elif kind == "home":
         line(3, 12, 13, 4)
         line(13, 4, 23, 12)

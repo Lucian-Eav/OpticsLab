@@ -10,6 +10,25 @@ from functools import lru_cache
 import numpy as np
 
 from ..experiments.interfaces import coefficients
+from .wave_benches import SCENES as WAVE_SCENES
+from .measure_benches import SCENES as MEASURE_SCENES
+from .nearfield_benches import SCENES as NEARFIELD_SCENES
+from .film_benches import SCENES as FILM_SCENES
+from .coherence_benches import SCENES as COHERENCE_SCENES
+from .surface_benches import SCENES as SURFACE_SCENES
+from .spectral_benches import SCENES as SPECTRAL_SCENES
+from .heterodyne_bench import SCENES as HETERODYNE_SCENES
+from .aperture_benches import SCENES as APERTURE_SCENES
+from .propagation_benches import SCENES as PROPAGATION_SCENES
+from .imaging_benches import SCENES as IMAGING_SCENES
+from .holography_bench import SCENES as HOLOGRAPHY_SCENES
+from .vector_light_view import SCENES as VECTOR_SCENES
+from .crystal_workbenches import SCENES as CRYSTAL_SCENES
+from .polar_measure_benches import SCENES as POLARMETER_SCENES
+from .active_polar_benches import SCENES as ACTIVE_POLAR_SCENES
+from ..polar_catalog import FIXED_NM
+from .guide_benches import SCENES as GUIDE_SCENES
+from .resonance_benches import SCENES as RESONANCE_SCENES
 
 
 AXIS = 1.25
@@ -73,6 +92,7 @@ def _spot():
 def _detector_texture(panel, colour, width, height):
     """Map physical coordinates to the receiver with square scene pixels."""
     source = panel.data
+    colour_image = panel.palette == "rgb"
     pixel_w = 399
     pixel_h = max(60, round(pixel_w * height / width))
     sx = panel.xlim[1] - panel.xlim[0]
@@ -91,10 +111,16 @@ def _detector_texture(panel, colour, width, height):
     ya = y0.astype(int)
     yb = np.minimum(ya + 1, source.shape[0] - 1)
     fx, fy = dx - xa, (y0 - ya)[:, None]
+    if colour_image:
+        fx = fx[:, None]
+        fy = fy[..., None]
     low = source[ya[:, None], xa] * (1 - fx) + source[ya[:, None], xb] * fx
     high = source[yb[:, None], xa] * (1 - fx) + source[yb[:, None], xb] * fx
     values = low * (1 - fy) + high * fy
     values[(dy < 0) | (dy > source.shape[0] - 1)] = 0
+    if colour_image:
+        from .sampling import srgb_bytes
+        return srgb_bytes(values)
     return _texture(values, colour)
 
 
@@ -181,7 +207,7 @@ def _double(s, v, r):
             radius=0.032,
             spread=0.58,
         )
-    return "屏面显示双缝远场光强，缝宽、缝距和光路横向尺寸已放大。"
+    return "屏面：远场光强　·　缝宽与缝距已放大"
 
 
 def _michelson(s, v, r):
@@ -201,7 +227,7 @@ def _michelson(s, v, r):
         s.beam(splitter, end, 0.5)
         s.beam(end, splitter, 0.5)
     s.beam(splitter, screen, 0.5, radius=0.035, spread=0.29)
-    return "两臂往返后在分束镜重合。镜架位移已放大，条纹按实际往返光程计算。"
+    return "镜架位移已放大　·　条纹按往返光程差计算"
 
 
 def _newton(s, v, r):
@@ -219,7 +245,7 @@ def _newton(s, v, r):
     s.beam(lens, glass, 0.42, radius=0.30, spread=0.30)
     s.beam(lens, splitter, 0.25)
     s.beam(splitter, screen, 0.20, radius=0.05, spread=0.30)
-    return "通过分束镜观察空气膜的反射圆环，透镜与玻璃之间的微小间隙已放大。"
+    return "屏面：反射光强　·　空气隙厚度已放大"
 
 
 def _fp(s, v, r):
@@ -237,7 +263,7 @@ def _fp(s, v, r):
     s.beam(-3.05, -0.85, radius=0.04, spread=0.36)
     s.beam(-0.85, 1.05, radius=0.33, spread=0.40)
     s.beam(1.05, 3.12, radius=0.35, spread=0.46)
-    return "准直照明包含多个入射角，各倾角的透射峰在透镜焦平面形成圆环。"
+    return "屏面：各倾角透射光在焦平面上的强度"
 
 
 def _fresnel(s, v, r):
@@ -255,7 +281,7 @@ def _fresnel(s, v, r):
     s.screen(pos, r.panels[0], "移动屏")
     s.beam(-3, -0.96, radius=0.045, spread=0.27)
     s.beam(-0.96, pos, radius=0.035, spread=0.55)
-    return "移动观察屏可从近场过渡到远场。当前屏面按峰值显示，距离采用压缩比例。"
+    return "屏面按当前峰值归一化　·　传播距离已压缩"
 
 
 def _grating(s, v, r):
@@ -281,7 +307,7 @@ def _grating(s, v, r):
         envelope = np.sinc(m * v["a"] / v["d"]) ** 2
         s.beam(-1.02, (1.17, dy, AXIS), envelope, radius=0.065)
         s.beam((1.17, dy, AXIS), (3.23, dy * 1.55, AXIS), envelope, radius=0.075)
-    return "光迹标出零级与一阶方向，角分离已放大。焦平面纹理由有限缝数的完整光强计算。"
+    return "光迹：零级" if count == 1 else "光迹：零级与 ±1 级　·　角度间隔已放大"
 
 
 def _airy(s, v, r):
@@ -301,7 +327,7 @@ def _airy(s, v, r):
         height=0.76 + 1.45 * v["na"],
     )
     s.screen(3, r.panels[0], "像面")
-    return "两个非相干点源在像面叠加强度，屏上斑点由圆孔点扩散函数计算。"
+    return "屏面：两个非相干点源的像面光强"
 
 
 def _abbe(s, v, r):
@@ -342,7 +368,7 @@ def _abbe(s, v, r):
         (l2, img, transmission, 0.36, 0.22),
     ):
         s.beam(a, b, p, radius=start, spread=end)
-    return "双透镜构成 4f 成像系统。移动参数改变频谱光阑，终屏显示重建像的归一化强度。"
+    return "中间面：空间频谱　·　像面：重建像的归一化强度"
 
 
 def _wave(s, v, r):
@@ -397,7 +423,7 @@ def _wave(s, v, r):
                 + np.c_[np.zeros_like(u), np.zeros_like(u), 0.46 * np.sin(u)]
             )
             s.path(pts, width=1.4)
-    return "轮廓线标记等相位面。波长与时间已放大，调节时间相位可移动波前。"
+    return "轮廓线：等相位面　·　波长与时间已放大"
 
 
 def _material(s, v, r):
@@ -411,7 +437,7 @@ def _material(s, v, r):
     for i, decay in enumerate(np.geomspace(1, max(attenuation, 1e-24), 11)[:-1]):
         s.beam(-1.04 + i * 0.148, -1.04 + (i + 1) * 0.148, decay, radius=0.053)
     s.beam(0.44, 2.92, attenuation, radius=0.052)
-    return "透射亮度来自介质传播 3 个真空波长后的强度。频率按共振值归一化，光色为示意。"
+    return "样品厚度 3λ₀　·　频率以共振频率为单位　·　光色为示意"
 
 
 def _scattering(s, v, r):
@@ -436,7 +462,7 @@ def _scattering(s, v, r):
         s.beam(0, end, fraction, radius=0.035, spread=0.07)
         if angle == 90:
             s.detector(end, fraction, "侧向散射", yaw=angle)
-    return "光迹取样不同散射方向，读数随小球半径与波长改变。散射亮度采用固定增益。"
+    return "光迹：散射取样方向　·　散射亮度采用固定增益"
 
 
 def _interface(s, v, r):
@@ -471,7 +497,7 @@ def _interface(s, v, r):
             "透射探头",
             yaw=float(np.rad2deg(np.arctan2(*outgoing[::-1]))),
         )
-    return "界面绕入射点旋转，反射与透射光路遵守边界条件。全反射时仅保留返回的传播光束；场图可查看倏逝场。"
+    return "光迹：入射、反射与折射　·　倏逝场见定量分析"
 
 
 def _film(s, v, r):
@@ -489,7 +515,7 @@ def _film(s, v, r):
     s.beam(sample, splitter, reflect * 0.5)
     s.beam(splitter, probe, reflect * 0.25)
     s.beam(sample, 3.25, (1 - reflect) * 0.5)
-    return "样品正入射，分束镜分离反射端。两探头亮度以各自校准后的入射功率为基准。"
+    return "正入射　·　反射与透射探头亮度均以入射功率为基准"
 
 
 def _waveplate(s, v, r):
@@ -516,7 +542,7 @@ def _waveplate(s, v, r):
             ANNOTATION,
             width=2.2,
         )
-    return "波片后的椭圆和箭线标示横向电场，探头亮度由检偏器后的实际相对功率决定。光色为示意。"
+    return "椭圆与箭线：横向电场　·　探头：检偏后的相对功率"
 
 
 def _crystal(s, v, r):
@@ -547,7 +573,7 @@ def _crystal(s, v, r):
         height=1.68,
         texture=_texture(spots[::-1], s.colour),
     )
-    return "平行晶片正入射，o 光与 e 光在晶内走离，出射后平行。假设两束等强，斑宽和位移为示意。"
+    return "o 光与 e 光等强　·　光斑宽度与位移为示意"
 
 
 def _slab(s, v, r):
@@ -571,7 +597,7 @@ def _slab(s, v, r):
     if supported:
         s.beam(1.71, 3.08, 0.75, radius=0.10, spread=0.23)
         s.path([(-1.77, 0, AXIS + 0.06), (1.71, 0, AXIS + 0.06)], flow=True, width=2)
-    return "出射端显示横向模场的强度 |E|²。所选模式截止时该通道熄灭，红外波长用白光示意。"
+    return "出射端：模场强度 |E|²　·　白色表示红外光"
 
 
 def _coupler(s, v, r):
@@ -601,7 +627,7 @@ def _coupler(s, v, r):
         end = (3, sign * 0.88, AXIS)
         s.beam((1.90, dy, centre_z), end, profile[-1], radius=0.042)
         s.detector(end, profile[-1], "端口 " + str(index + 1), width=0.71, height=0.67)
-    return "两根波导的分段亮度来自沿程求解的功率。出射光分开显示两个端口，芯片横向尺寸已放大。"
+    return "波导亮度：沿程功率　·　横向间距已放大"
 
 
 def _ring(s, v, r):
@@ -633,10 +659,17 @@ def _ring(s, v, r):
         )
     s.beam((-3.04, bus, track_z), (-1.86, bus, track_z))
     s.beam((1.86, bus, track_z), (3.05, bus, AXIS), through)
-    return "直通端按透过率显示，环内亮度相对本组参数的共振峰值。环与直波导之间的距离已放大。"
+    return "直通端：透过率　·　环内亮度以共振峰值为基准"
 
 
 _SCENES = {
+    **VECTOR_SCENES, **CRYSTAL_SCENES, **POLARMETER_SCENES, **ACTIVE_POLAR_SCENES,
+    **APERTURE_SCENES, **PROPAGATION_SCENES, **IMAGING_SCENES, **HOLOGRAPHY_SCENES,
+    **COHERENCE_SCENES, **SURFACE_SCENES, **SPECTRAL_SCENES, **HETERODYNE_SCENES,
+    **WAVE_SCENES,
+    **MEASURE_SCENES,
+    **NEARFIELD_SCENES,
+    **FILM_SCENES,
     "double": _double,
     "michelson": _michelson,
     "newton": _newton,
@@ -652,14 +685,12 @@ _SCENES = {
     "film": _film,
     "waveplate": _waveplate,
     "crystal": _crystal,
-    "slab": _slab,
-    "coupler": _coupler,
-    "ring": _ring,
+    **GUIDE_SCENES, **RESONANCE_SCENES,
 }
 
 
 def scene_for(key, params, result):
     """Describe one optical arrangement for the renderer without importing Qt."""
-    scene = _Layout(params.get("w"))
+    scene = _Layout(params.get("w", FIXED_NM.get(key)))
     scene.scene["caption"] = _SCENES[key](scene, params, result)
     return scene.scene

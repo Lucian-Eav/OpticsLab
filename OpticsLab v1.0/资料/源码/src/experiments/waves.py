@@ -1,5 +1,6 @@
 import numpy as np
 from ..model import Experiment, Knob, Result, Trace, axes, choice, panel, wave_knob
+from .wave_matter_lab import lorentz_susceptibility
 
 
 def wave(v):
@@ -30,7 +31,7 @@ def material(v):
     freq = np.linspace(0.25, 1.8, 900)
 
     def index(f):
-        return np.sqrt(1 + v["strength"] / (1 - f**2 - 1j * v["damping"] * f))
+        return np.sqrt(1 + lorentz_susceptibility(f, v["damping"], v["strength"]))
 
     n = index(v["freq"])
     z = np.linspace(0, 3, 580)
