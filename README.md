@@ -1,5 +1,7 @@
 # OpticsLab · 光学实验室
 
+![OpticsLab：紫色光场中的透镜、波前与干涉条纹](docs/brand/opticslab-banner.jpg)
+
 在空白三维光学台上放置光源、透镜、光栅和相机，移动或旋转器件，就能在探测面上看到光斑、条纹与强度剖面。OpticsLab 是面向课后实验的 Python 桌面软件，可在 Windows 上离线运行。
 
 **[下载 Windows 64 位版](https://github.com/Lucian-Eav/OpticsLab/releases/latest/download/OpticsLab-v1.0-Windows-x64.zip)** · [发行说明与校验文件](https://github.com/Lucian-Eav/OpticsLab/releases/latest) · [查看实验核验报告](OpticsLab%20v1.0/资料/自由搭建核验.md)
