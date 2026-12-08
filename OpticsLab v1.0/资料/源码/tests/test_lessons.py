@@ -85,7 +85,8 @@ class LessonNavigation(unittest.TestCase):
         self.assertAlmostEqual(window.params["d"], 0.18)
 
         window.lesson_button.click()
-        window.nav[0].click()
+        first_group = window.experiment_title.menu().actions()[0].menu().actions()[0].menu()
+        first_group.actions()[0].trigger()
         self.app.processEvents()
         self.assertIsNone(window.lesson_page)
         self.assertTrue(window.page.isVisible())

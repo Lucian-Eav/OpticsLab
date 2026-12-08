@@ -76,7 +76,7 @@ class AxisRail(QWidget):
         self._domain = (0.0, 200.0)
         self.setMinimumHeight(122)
         self.setMouseTracking(True)
-        self.setToolTip("沿光轴拖动可更改位置；同一位置的器件也可从左侧列表选择。")
+        self.setToolTip("沿光轴拖动可更改位置；同一位置的器件也可从右侧选择。")
 
     def set_state(self, elements, selected_id):
         self.elements = elements
@@ -175,7 +175,7 @@ class AxisRail(QWidget):
         if not self.elements:
             p.setPen(MUTED)
             p.setFont(ui_font(13))
-            p.drawText(QRectF(0, cy - 35, width, 26), Qt.AlignCenter, "从左侧添加第一个器件")
+            p.drawText(QRectF(0, cy - 35, width, 26), Qt.AlignCenter, "从顶部添加第一个器件")
         numbered = list(enumerate(self.elements, 1))
         for index, element in sorted(numbered, key=lambda pair: pair[1].id == self.selected_id):
             x = self.x_for_z(element.z_mm)

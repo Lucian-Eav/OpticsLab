@@ -1,11 +1,18 @@
 """Non-modal local assistant for the free-space workbench."""
-from PyQt5.QtCore import QObject, QRunnable, QThreadPool, QTimer, pyqtSignal
-from PyQt5.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit,
-                             QPlainTextEdit, QPushButton, QVBoxLayout)
+import re
+
+from PyQt5.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, pyqtSignal
+from PyQt5.QtGui import QTextCursor
+from PyQt5.QtWidgets import (
+    QApplication, QDialog, QFrame, QHBoxLayout, QPlainTextEdit, QProgressBar,
+    QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
+)
 
 from ..assistant_bench import detector_reading, messages, propose
 from ..assistant_runtime import LocalAssistant
 from ..local_model import install, installed
+from ..space_model import LABELS
+from .assistant_widgets import STYLE, OpticsMark, QuestionEdit, StarterButton, Transcript, button, label
 
 
 class JobSignals(QObject):
@@ -23,176 +30,370 @@ class Job(QRunnable):
         try:
             result = self.action(self.signals.status.emit)
         except Exception as exc:
-            self.signals.finished.emit(None, str(exc))
+            self.signals.finished.emit(None, str(exc) or type(exc).__name__)
         else:
             self.signals.finished.emit(result, "")
 
 
 class AssistantDialog(QDialog):
-    def __init__(self, editor):
-        super().__init__(editor)
+    def __init__(self, editor, parent=None):
+        super().__init__(editor if parent is None else parent)
         self.editor = editor
+        self.setObjectName("assistant")
+        self.setStyleSheet(STYLE)
         self.setWindowTitle("光学实验助手")
-        self.resize(560, 445)
+        self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
+        self.setMinimumSize(440, 435)
+        self.resize(562, 523)
         self.runtime = LocalAssistant()
         QApplication.instance().aboutToQuit.connect(self.runtime.close)
         self.history = []
-        self.pending = self.undo_state = self.job = None
-        self.readout_timer = QTimer(self)
-        self.readout_timer.setInterval(100)
+        self.pending = self.undo_state = self.job = self.watch_revision = None
+        self.context_timer = QTimer(self, interval=350)
+        self.context_timer.timeout.connect(self.sync_context)
+        self.readout_timer = QTimer(self, interval=120)
         self.readout_timer.timeout.connect(self.show_readout)
+
         box = QVBoxLayout(self)
-        self.transcript = QPlainTextEdit(readOnly=True)
-        self.transcript.setPlaceholderText("试试「帮我搭一个 532 nm 的双缝实验」，或问「为什么改变缝距会影响条纹？」")
-        self.transcript.setAccessibleName("实验对话")
-        box.addWidget(self.transcript, 1)
-        self.status = QLabel()
+        box.setContentsMargins(19, 15, 19, 13)
+        box.setSpacing(9)
+        header = QHBoxLayout()
+        header.setSpacing(10)
+        header.addWidget(OpticsMark())
+        titles = QVBoxLayout()
+        titles.setSpacing(0)
+        titles.addWidget(label("光学实验助手", "title"))
+        self.context = label("", "context")
+        self.context.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        titles.addWidget(self.context)
+        header.addLayout(titles, 1)
+        self.clear = button("新对话", self.clear_chat)
+        header.addWidget(self.clear)
+        box.addLayout(header)
+        rule = QFrame()
+        rule.setObjectName("rule")
+        rule.setFixedHeight(1)
+        box.addWidget(rule)
+
+        self.pages = QStackedWidget()
+        self.welcome = self._welcome_page()
+        self.transcript = Transcript()
+        self.pages.addWidget(self.welcome)
+        self.pages.addWidget(self.transcript)
+        box.addWidget(self.pages, 1)
+        self.plan_card = self._plan_card()
+        box.addWidget(self.plan_card)
+
+        tools = QHBoxLayout()
+        self.read = button("读取相机", self.read_camera)
+        self.read.setToolTip("直接读取当前台面的仿真结果")
+        self.undo = button("撤销上次应用", self.undo_last)
+        tools.addWidget(self.read)
+        tools.addWidget(self.undo)
+        tools.addStretch()
+        box.addLayout(tools)
+        self.composer = self._composer()
+        box.addWidget(self.composer)
+
+        model = QHBoxLayout()
+        self.status = label("", "detail")
         self.status.setWordWrap(True)
-        box.addWidget(self.status)
-        row = QHBoxLayout()
-        self.input = QLineEdit()
-        self.input.setPlaceholderText("描述想搭的光路、要改的参数，或询问当前读数…")
-        self.input.setMaxLength(1600)
-        self.send = QPushButton("发送")
-        self.input.returnPressed.connect(self.ask)
-        self.send.clicked.connect(self.ask)
-        row.addWidget(self.input, 1)
-        row.addWidget(self.send)
-        box.addLayout(row)
-        row = QHBoxLayout()
-        self.setup = QPushButton("安装本地模型（2.5 GB）")
-        self.setup.clicked.connect(self.setup_model)
-        self.apply = QPushButton("应用到实验台")
-        self.apply.clicked.connect(self.apply_plan)
-        self.undo = QPushButton("撤销上次应用")
-        self.undo.clicked.connect(self.undo_last)
-        self.clear = QPushButton("新对话")
-        self.clear.clicked.connect(self.clear_chat)
-        for button in (self.setup, self.apply, self.undo, self.clear):
-            button.setAutoDefault(False)
-            row.addWidget(button)
-        box.addLayout(row)
+        model.addWidget(self.status, 1)
+        self.setup = button("安装模型 · 2.5 GB", self.setup_model)
+        self.setup.setToolTip("下载 Qwen3-4B 及推理引擎，安装后可离线对话")
+        model.addWidget(self.setup)
+        box.addLayout(model)
+        self.progress = QProgressBar()
+        self.progress.setAccessibleName("模型任务进度")
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(4)
+        box.addWidget(self.progress)
         self.refresh()
 
+    def _welcome_page(self):
+        page = QWidget()
+        box = QVBoxLayout(page)
+        box.setContentsMargins(2, 1, 2, 1)
+        box.setSpacing(6)
+        box.addStretch(2)
+        box.addWidget(label("想做什么实验？", "welcomeTitle"))
+        box.addWidget(label("从一个问题开始，光路改动会先显示预览。", "detail"))
+        self.starters = []
+        for text in ("帮我搭一个 532 nm 的双缝实验", "为什么改变缝距会影响条纹间距？"):
+            starter = StarterButton(text)
+            starter.clicked.connect(lambda checked=False, question=text: self.fill_question(question))
+            self.starters.append(starter)
+            box.addWidget(starter)
+        box.addStretch(3)
+        return page
+
+    def _plan_card(self):
+        card = QFrame()
+        card.setObjectName("plan")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(11, 6, 9, 7)
+        box.setSpacing(3)
+        bar = QHBoxLayout()
+        self.plan_title = label("", "planTitle")
+        bar.addWidget(self.plan_title, 1)
+        self.discard = button("放弃", self.discard_plan)
+        self.apply = button("应用到三维台", self.apply_plan, "action")
+        bar.addWidget(self.discard)
+        bar.addWidget(self.apply)
+        box.addLayout(bar)
+        self.notes = QPlainTextEdit(readOnly=True)
+        self.notes.setObjectName("planNotes")
+        self.notes.setAccessibleName("待应用的光路修改")
+        self.notes.document().setDocumentMargin(1)
+        self.notes.setTabChangesFocus(True)
+        box.addWidget(self.notes)
+        return card
+
+    def _composer(self):
+        frame = QFrame()
+        frame.setObjectName("composer")
+        box = QVBoxLayout(frame)
+        box.setContentsMargins(9, 7, 9, 7)
+        box.setSpacing(2)
+        self.input = QuestionEdit()
+        self.input.submitted.connect(self.ask)
+        self.input.textChanged.connect(self._update_send)
+        self.input.editing.connect(self._highlight_composer)
+        box.addWidget(self.input)
+        bar = QHBoxLayout()
+        self.key_hint = label("", "detail")
+        bar.addWidget(self.key_hint, 1)
+        self.send = button("发送", self.ask, "action")
+        self.send.setMinimumWidth(63)
+        bar.addWidget(self.send)
+        box.addLayout(bar)
+        return frame
+
+    def _highlight_composer(self, active):
+        self.composer.setProperty("editing", active)
+        self.composer.style().unpolish(self.composer)
+        self.composer.style().polish(self.composer)
+
+    def _update_send(self):
+        draft = self.input.toPlainText()
+        over = len(draft) > 1600
+        self.key_hint.setText(f"已输入 {len(draft)} / 1600 字" if over else "Enter 发送    Shift + Enter 换行")
+        self.send.setEnabled(self.model_ready and not self.job and bool(draft.strip()) and not over)
+        self.clear.setEnabled(not self.job and (bool(draft) or not self.transcript.document().isEmpty()))
+
     def refresh(self):
-        ready = installed()
-        self.setup.setVisible(not ready)
+        self.model_ready = installed()
+        self.setup.setVisible(not self.model_ready)
         self.setup.setEnabled(not self.job)
-        self.send.setEnabled(ready and not self.job)
+        self.plan_card.setVisible(self.pending is not None)
         self.apply.setEnabled(self.pending is not None and not self.job)
-        self.undo.setEnabled(self.undo_state is not None and not self.job)
+        self.undo.setVisible(self.undo_state is not None)
+        self.undo.setEnabled(not self.job)
+        self.read.setEnabled(not self.job and not self.readout_timer.isActive())
+        self.progress.setVisible(self.job is not None)
+        if not self.job:
+            self.status.setText("Qwen3-4B · 本机推理" if self.model_ready else "安装本地模型后可离线对话")
+        self._update_send()
+        self.sync_context()
+
+    def sync_context(self):
+        editor = self.editor
+        selected = next((LABELS[e.kind] for e in editor.scene.elements if e.id == editor.selected_id), "")
+        text = f"三维自由光学台 · {len(editor.scene.elements)} 个器件"
+        if selected:
+            text += " · 已选" + selected
+        self.context.setText(self.context.fontMetrics().elidedText(text, Qt.ElideRight, self.context.width()))
+        self.context.setToolTip(text)
+        if self.pending and self._request_changed():
+            self.pending = None
+            self.plan_card.hide()
+            self.apply.setEnabled(False)
+            self.post("方案已失效", "光路或选中器件已改变。请按当前台面重新提问。")
+
+    def _request_changed(self):
+        return (self.request_revision != self.editor._revision
+                or self.request_selected != self.editor.selected_id)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh()
+        self.context_timer.start()
+
+    def hideEvent(self, event):
+        self.context_timer.stop()
+        super().hideEvent(event)
+
+    def fill_question(self, question):
+        self.input.setPlainText(question)
+        self.input.moveCursor(QTextCursor.End)
+        self.input.setFocus()
+
+    def post(self, author, text):
+        self.pages.setCurrentWidget(self.transcript)
+        self.transcript.add_message(author, text)
         self.clear.setEnabled(not self.job)
-        self.status.setText("Qwen3-4B · 本机推理" if ready else "首次使用需下载模型，安装完成后可离线对话。")
 
     def clear_chat(self):
+        if self.job:
+            return
         self.history.clear()
         self.pending = None
         self.readout_timer.stop()
         self.transcript.clear()
+        self.input.clear()
+        self.pages.setCurrentWidget(self.welcome)
         self.refresh()
+        self.input.setFocus()
 
-    def run_job(self, action, done):
+    def run_job(self, action, done, initial):
         job = Job(action)
         self.job = job
+        self.progress.setRange(0, 0)
+        self.status.setText(initial)
         self.refresh()
-        job.signals.status.connect(self.status.setText)
-        job.signals.finished.connect(done)
+        job.signals.status.connect(self.show_progress, Qt.QueuedConnection)
+        job.signals.finished.connect(done, Qt.QueuedConnection)
         QThreadPool.globalInstance().start(job)
 
+    def show_progress(self, text):
+        self.status.setText(text)
+        amount = re.search(r"(\d+)%", text)
+        if amount:
+            self.progress.setRange(0, 100)
+            self.progress.setValue(int(amount.group(1)))
+
     def setup_model(self):
-        self.run_job(install, self.finish_setup)
+        if not self.job and not installed():
+            self.run_job(install, self.finish_setup, "正在准备安装…")
 
     def finish_setup(self, _, error):
         self.job = None
         self.refresh()
         if error:
-            self.status.setText("安装未完成，可重新安装：" + error)
+            self.post("模型安装未完成", error + "\n可再次点击「安装模型」重试。")
+        elif self.model_ready:
+            self.input.setFocus()
 
     def ask(self):
-        question = self.input.text().strip()
-        if not question or self.job or not installed():
+        question = self.input.toPlainText().strip()
+        if not question or len(self.input.toPlainText()) > 1600 or self.job:
+            return
+        if not installed():
+            self.refresh()
             return
         e = self.editor
         self.request_scene = e.scene
         self.request_selected = e.selected_id
         self.request_revision = e._revision
         self.question = question
-        self.pending = None
+        if self.pending:
+            self.discard_plan()
         reading = detector_reading(e._result if e._result_revision == e._revision else None)
         prompt = messages(question, e.scene, e.selected_id, reading, self.history)
-        self.transcript.appendPlainText(f"你　{question}")
+        self.post("你", question)
         self.input.clear()
-        self.run_job(lambda progress: self.runtime.complete(prompt, progress), self.finish_answer)
+        self.run_job(lambda progress: self.runtime.complete(prompt, progress), self.finish_answer,
+                     "正在准备回答…")
 
     def finish_answer(self, plan, error):
         self.job = None
         if not error:
             try:
                 candidate, notes = propose(self.request_scene, plan, self.request_selected)
-                if notes and self.editor._revision != self.request_revision:
-                    raise ValueError("等待回复时台面已改变，请根据当前光路重新提问。")
+                changed = self._request_changed()
+                if changed and notes:
+                    raise ValueError("等待回复时光路或选中器件已改变。请按当前台面重新提问。")
+                text = plan["reply"]
+                self.post("助手 · 提问时的台面" if changed else "助手", text)
                 if notes:
                     self.pending = (candidate, self.request_revision)
-                text = plan["reply"]
-                self.transcript.appendPlainText("助手　" + text)
-                if notes:
-                    self.transcript.appendPlainText("待应用\n" + "\n".join(notes))
-                self.history.extend(({"role": "user", "content": self.question},
-                                     {"role": "assistant", "content": text[:600]}))
-                self.history = self.history[-6:]
+                    self.plan_title.setText(f"方案预览 · {len(notes)} 项修改")
+                    self.notes.setPlainText("\n".join("•  " + note for note in notes))
+                    self.notes.setFixedHeight(min(3, len(notes)) * self.notes.fontMetrics().lineSpacing() + 9)
+                    self.notes.moveCursor(QTextCursor.Start)
+                if not changed:
+                    self.history.extend(({"role": "user", "content": self.question},
+                                         {"role": "assistant", "content": text[:600]}))
+                    self.history = self.history[-6:]
             except (KeyError, ValueError, TypeError) as exc:
                 error = str(exc)
         if error:
-            self.transcript.appendPlainText("未执行　" + error)
+            self.post("未执行", error)
+            if not self.input.toPlainText():
+                self.fill_question(self.question)
         self.refresh()
+        QTimer.singleShot(0, self.transcript.ensureCursorVisible)
         self.input.setFocus()
 
+    def discard_plan(self):
+        if self.pending:
+            self.pending = None
+            self.post("实验台", "已放弃预览，保留当前光路。")
+            self.refresh()
+
     def apply_plan(self):
-        if not self.pending:
+        self.sync_context()
+        if not self.pending or self.job:
             return
-        candidate, revision = self.pending
+        candidate, _ = self.pending
         self.pending = None
         e = self.editor
-        if revision != e._revision:
-            self.transcript.appendPlainText("台面已改变，请重新描述修改。")
-        else:
-            before = (e.scene, e.selected_id, e.camera_id, e._dirty)
-            selected = e.selected_id if any(x.id == e.selected_id for x in candidate.elements) else None
-            if selected is None:
-                selected = next((x.id for x in candidate.elements if x.kind == "camera"),
-                                candidate.elements[0].id if candidate.elements else None)
-            e._change(candidate.elements, selected)
-            e.canvas.fit_scene()
-            self.undo_state = (before, e.scene)
-            self.transcript.appendPlainText("已应用，实验台正在计算。")
-            self.watch_revision = e._revision
-            self.readout_timer.start()
+        before = (e.scene, e.selected_id, e.camera_id, e._dirty)
+        selected = e.selected_id if any(x.id == e.selected_id for x in candidate.elements) else None
+        if selected is None:
+            selected = next((x.id for x in candidate.elements if x.kind in ("camera", "probe")),
+                            candidate.elements[0].id if candidate.elements else None)
+        e._change(candidate.elements, selected)
+        e.canvas.fit_scene()
+        self.undo_state = (before, e.scene)
+        self.post("方案已应用", self.notes.toPlainText())
+        self.read_camera()
         self.refresh()
+
+    def read_camera(self):
+        e = self.editor
+        self.watch_revision = e._revision
+        if e.camera_id is None:
+            self.readout_timer.stop()
+            self.post("相机读数", "当前台面没有探测器。添加相机或观察面后即可读取。")
+        elif e._revision == e._result_revision:
+            self.show_readout()
+        else:
+            self.post("相机", "仿真正在计算，完成后将在这里显示读数。")
+            self.readout_timer.start()
+        self.read.setEnabled(not self.job and not self.readout_timer.isActive())
 
     def show_readout(self):
         e = self.editor
         if self.watch_revision != e._revision:
             self.readout_timer.stop()
+            self.post("相机", "台面已改变，可重新读取当前相机。")
         elif e._result_revision == e._revision:
             self.readout_timer.stop()
             reading = detector_reading(e._result)
-            self.transcript.appendPlainText("仿真读数　" + reading)
-            self.history.append({"role": "assistant", "content": "已应用方案，程序测得：" + reading})
+            self.post("相机读数", reading)
+            self.history.append({"role": "assistant", "content": "程序测得：" + reading})
+            self.history = self.history[-6:]
+        self.read.setEnabled(not self.job and not self.readout_timer.isActive())
 
     def undo_last(self):
-        if self.undo_state:
-            (scene, selected, camera, dirty), after = self.undo_state
-            self.undo_state = self.pending = None
-            if self.editor.scene is after:
-                self.editor._change(scene.elements, selected)
-                if camera is not None:
-                    index = self.editor.cameras.findData(camera)
-                    if index >= 0:
-                        self.editor.cameras.setCurrentIndex(index)
-                self.editor._dirty = dirty
-                self.editor._caption()
-                self.editor.canvas.fit_scene()
-                self.transcript.appendPlainText("已撤销本次光路修改。")
-            else:
-                self.transcript.appendPlainText("台面已有后续修改，已保留当前光路。")
-            self.refresh()
+        if not self.undo_state or self.job:
+            return
+        (scene, selected, camera, dirty), after = self.undo_state
+        self.undo_state = self.pending = None
+        self.readout_timer.stop()
+        e = self.editor
+        if e.scene is after:
+            e._change(scene.elements, selected)
+            if camera is not None:
+                index = e.cameras.findData(camera)
+                if index >= 0:
+                    e.cameras.setCurrentIndex(index)
+            e._dirty = dirty
+            e._caption()
+            e.canvas.fit_scene()
+            self.post("已撤销", "已恢复应用前的光路。")
+            self.history.append({"role": "assistant", "content": "上一次应用已撤销，先前的相机读数属于旧光路。"})
+        else:
+            self.post("无法撤销", "台面已有后续修改，已保留当前光路。")
+        self.refresh()

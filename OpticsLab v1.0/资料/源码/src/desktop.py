@@ -5,12 +5,10 @@ from pathlib import Path
 from PyQt5.QtCore import (
     QEvent,
     QElapsedTimer,
-    QSize,
     QStandardPaths,
     Qt,
     QTimer,
 )
-from PyQt5.QtGui import QFontMetrics, QPainter, QPalette
 from PyQt5.QtWidgets import (
     QApplication,
     QAbstractSpinBox,
@@ -19,11 +17,11 @@ from PyQt5.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -49,11 +47,13 @@ from .views.icons import icon
 from .views.home import HomePage
 from .views.axis_editor import AxisEditor
 from .views.space_editor import SpaceEditor
-from .views.axis_backends_dialog import show_backends
+from .views.applied_optics import AppliedOpticsPage
+from .views.workbench_chrome import BenchSplit, inspector_width, shell_styles, tool_row
 from .views.lesson import LessonPage
 from .views.plots import CurveView, FieldView
 from .views.topography import TopographyView
 from .views.vector_light_view import VectorScope
+from .views.readout_strip import ReadoutStrip
 from .views.cavity_volume import CavityVolume
 from .views.style import STYLE, apply_palette
 
@@ -92,33 +92,6 @@ def button(text, name, action):
     w.setCursor(Qt.PointingHandCursor)
     w.clicked.connect(action)
     return w
-
-
-class MetricValue(QLabel):
-    """Keep the full numerical reading visible when a measurement cell narrows."""
-
-    def __init__(self):
-        super().__init__()
-        self.setObjectName("metricValue")
-        self.setTextFormat(Qt.PlainText)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-
-    def paintEvent(self, event):
-        font = self.font()
-        metrics = QFontMetrics(font)
-        rect = self.contentsRect()
-        if metrics.horizontalAdvance(self.text()) <= rect.width():
-            return super().paintEvent(event)
-        while metrics.horizontalAdvance(self.text()) > rect.width():
-            size = font.pixelSize() if font.pixelSize() > 0 else metrics.height()
-            if size <= 8:
-                break
-            font.setPixelSize(size - 1)
-            metrics = QFontMetrics(font)
-        painter = QPainter(self)
-        painter.setFont(font)
-        painter.setPen(self.palette().color(QPalette.WindowText))
-        painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, self.text())
 
 
 class ViewStack(QStackedWidget):
@@ -220,13 +193,11 @@ class Parameter(QWidget):
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("OpticsLab · 物理光学实验室")
         self.setWindowIcon(icon("brand", size=48))
         self.resize(1320, 850)
         self.setMinimumSize(890, 570)
         self.values = {}
         self.last = {}
-        self.last_in_group = {}
         self.play_path = True
         self.ev = 0
         self.camera_exposures = {}
@@ -241,6 +212,7 @@ class Window(QMainWindow):
         self.scan_timer.setInterval(33)
         self.scan_timer.timeout.connect(self.advance_scan)
         self.scan_clock = QElapsedTimer()
+        self.vector_playback_rate = 1.0
         self.current = None
         self.screen_update = QTimer(self)
         self.screen_update.setSingleShot(True)
@@ -248,60 +220,78 @@ class Window(QMainWindow):
         central = QWidget()
         central.setObjectName("desk")
         self.setCentralWidget(central)
-        cols = layout(central, False, spacing=0)
-        rail = QWidget()
-        self.rail = rail
-        rail.setObjectName("rail")
-        rail.setFixedWidth(191)
-        cols.addWidget(rail)
-        sidebar = layout(rail, pad=15, spacing=6)
-        sidebar.addSpacing(14)
-        head = QHBoxLayout()
-        mark = QLabel()
-        mark.setPixmap(icon("brand", size=34).pixmap(34, 34))
-        head.addWidget(mark)
-        head.addWidget(label("OpticsLab", "brand"))
-        head.addStretch()
-        sidebar.addLayout(head)
-        sidebar.addSpacing(21)
-        sidebar.addWidget(rule("railLine"))
-        sidebar.addSpacing(13)
-        self.nav_group = QButtonGroup(self)
-        self.home_button = button("   返回自由光学台", "nav", self.show_home)
-        self.home_button.setIcon(icon("home"))
-        self.home_button.setIconSize(QSize(22, 22))
-        self.home_button.setCheckable(True)
-        self.home_button.setFixedHeight(42)
-        self.nav_group.addButton(self.home_button)
-        sidebar.addWidget(self.home_button)
-        sidebar.addSpacing(8)
-        self.nav = []
+        shell = layout(central, spacing=0)
+        mast = QWidget()
+        mast.setObjectName('mast')
+        mast.setStyleSheet('QWidget#mast {background:#111113;} QWidget#mast QPushButton, QWidget#mast QComboBox {background:transparent;border:1px solid transparent;padding:3px 8px;font-size:12px;} QWidget#mast QPushButton:checked {background:#412657;} QWidget#mast QPushButton:hover,QWidget#mast QComboBox:hover {border-color:#594961;} QWidget#mast QLabel#wordmark {font:600 17px "Segoe UI";}')
+        sections = QHBoxLayout(mast)
+        sections.setContentsMargins(10, 3, 12, 3)
+        sections.setSpacing(5)
+        mark=QLabel();mark.setPixmap(self.windowIcon().pixmap(22,22));sections.addWidget(mark)
+        sections.addWidget(label('OpticsLab','wordmark'));sections.addSpacing(12)
+        self.section_group = QButtonGroup(self)
+        self.workspaces = ViewStack()
+        self.physical_page = QWidget()
+        self.workspaces.addWidget(self.physical_page)
+        for index, title in enumerate(("物理光学", "应用光学")):
+            entry = button(title, "discipline", lambda checked, i=index: self.workspaces.setCurrentIndex(i))
+            entry.setCheckable(True)
+            self.section_group.addButton(entry, index)
+            sections.addWidget(entry)
+        sections.addSpacing(7)
+        self.physical_tools = QWidget()
+        self.physical_tools.setAccessibleName("物理光学工具")
+        tools = layout(self.physical_tools, False, spacing=5)
+        self.physical_picker = QComboBox()
+        self.physical_picker.setAccessibleName('物理光学工作台')
+        tools.addWidget(self.physical_picker)
+        actions=[]
+        for key, title, action in (("space", "三维自由光学台", self.show_space),
+                                   ("axis", "二维同轴台", self.show_axis),
+                                   ("library", "经典实验库", self.show_library)):
+            self.physical_picker.addItem(title,key)
+            actions.append(action)
+        self.physical_picker.activated[int].connect(lambda i: actions[i]())
+        self.assistant_button = button('AI 助手', 'assistantEntry', lambda: self.space_editor.open_assistant())
+        self.assistant_button.setToolTip('向本地 AI 提问；搭建与调参方案应用到三维自由光学台')
+        self.assistant_button.setStyleSheet('QPushButton#assistantEntry {background:#352440;color:white;border:1px solid #60436d;border-radius:4px;padding:3px 10px;} QPushButton#assistantEntry:hover, QPushButton#assistantEntry:focus {background:#473153;border-color:#9877a9;}')
+        tools.addWidget(self.assistant_button)
+        sections.addWidget(self.physical_tools)
+        self.applied_tools = QWidget()
+        sections.addWidget(self.applied_tools)
+        sections.addStretch()
+        shell.addWidget(mast)
+        shell.addWidget(rule())
+        shell.addWidget(self.workspaces, 1)
+        workspace = layout(self.physical_page, spacing=0)
+        self.theme_bar, themes = tool_row()
+        self.theme_bar.setObjectName("classicThemes")
+        self.theme_bar.setStyleSheet(shell_styles("classicThemes"))
+        self.experiment_title = QPushButton();self.experiment_title.setAccessibleName('切换经典实验')
+        self.experiment_title.setStyleSheet('QPushButton {font-size:17px;font-weight:600;background:transparent;border:none;text-align:left;padding:2px 20px 2px 2px;}')
+        catalogue=QMenu(self.experiment_title)
         for theme in THEMES:
-            b = button(
-                "   " + theme.name, "nav", lambda checked, t=theme: self.select(t)
-            )
-            b.setIcon(icon(theme.key))
-            b.setIconSize(QSize(22, 22))
-            b.setCheckable(True)
-            b.setFixedHeight(45)
-            self.nav_group.addButton(b)
-            self.nav.append(b)
-            sidebar.addWidget(b)
-        sidebar.addStretch()
+            chapter=catalogue.addMenu(theme.name)
+            by_key={e.key:e for e in theme.experiments}
+            for name,keys in GROUPS.get(theme.key,((theme.name,tuple(by_key)),)):
+                group=chapter.addMenu(name)
+                for key in keys:
+                    exp=by_key[key];group.addAction(exp.name,lambda checked=False,t=theme,e=exp:self.select(t,e))
+        self.experiment_title.setMenu(catalogue);themes.addWidget(self.experiment_title)
+        themes.addStretch()
+        self.classic_tools = themes
+        self.view_tabs = None
         if self.notes_path().exists():
-            sidebar.addWidget(rule("railLine"))
-            b = button("   历史实验记录", "nav", self.notebook)
-            b.setIcon(icon("notes"))
-            b.setFixedHeight(42)
-            sidebar.addWidget(b)
-        self.desk = layout(None, pad=18, spacing=12)
-        cols.addLayout(self.desk, 1)
+            themes.addWidget(button("历史实验记录", "tab", self.notebook))
+        workspace.addWidget(self.theme_bar)
+        self.desk = layout(None, spacing=0)
+        workspace.addLayout(self.desk, 1)
         self.page = None
         self.lesson_page = None
         self.active_workbench = "space"
-        self.home_page = HomePage(self.select, self.show_home)
+        self.home_page = HomePage(self.select)
         self.desk.addWidget(self.home_page)
-        self.axis_editor = AxisEditor(self.show_library, self.open_axis_backends, self.show_space)
+        self.axis_editor = AxisEditor(self.show_library, open_space=self.show_space)
         presets = self.axis_editor.preset_button.menu()
         presets.addSeparator()
         chapters = presets.addMenu("专题实验")
@@ -310,15 +300,29 @@ class Window(QMainWindow):
             for experiment in theme.experiments:
                 chapter.addAction(experiment.name, lambda checked=False, t=theme, e=experiment: self.select(t, e))
         self.desk.addWidget(self.axis_editor)
-        self.space_editor = SpaceEditor(self.show_axis, self.show_library, self.select)
+        self.space_editor = SpaceEditor(open_experiment=self.select, assistant_host=self)
         self.desk.addWidget(self.space_editor)
+        self.applied_page = AppliedOpticsPage(self.axis_editor.snapshot, self.applied_tools)
+        self.workspaces.addWidget(self.applied_page)
+        self.workspaces.currentChanged.connect(self.section_changed)
+        self.section_changed(0)
         self.show_home()
 
-    def open_axis_backends(self):
-        show_backends(self, self.axis_editor.bench, self.axis_editor.camera_id)
+    def section_changed(self, index):
+        entry = self.section_group.button(index)
+        entry.setChecked(True)
+        self.setWindowTitle(f"OpticsLab · {entry.text()}")
+        applied = self.workspaces.currentWidget() is self.applied_page
+        self.physical_tools.setVisible(not applied)
+        self.applied_tools.setVisible(applied)
+        if applied and self.space_editor.assistant_dialog is not None:
+            self.space_editor.assistant_dialog.hide()
+        if applied and self.scan_timer.isActive():
+            self.stop_scan()
 
     def closeEvent(self, event):
-        if self.space_editor.may_close() and self.axis_editor._may_replace():
+        if (self.space_editor.may_close() and self.axis_editor._may_replace()
+                and self.applied_page.ray_bench.may_close()):
             super().closeEvent(event)
         else:
             event.ignore()
@@ -331,11 +335,11 @@ class Window(QMainWindow):
                 self.screen_update.stop()
                 self.render()
             self.page.hide()
-        self.home_button.setChecked(True)
-        self.rail.hide()
+        self.theme_bar.hide()
 
     def show_home(self):
         self.leave_experiment()
+        self.physical_picker.setCurrentIndex(self.physical_picker.findData(self.active_workbench))
         self.home_page.hide()
         self.axis_editor.setVisible(self.active_workbench == "axis")
         self.space_editor.setVisible(self.active_workbench == "space")
@@ -350,19 +354,21 @@ class Window(QMainWindow):
 
     def show_library(self):
         self.leave_experiment()
+        self.physical_picker.setCurrentIndex(self.physical_picker.findData('library'))
         self.space_editor.hide()
         self.axis_editor.hide()
         self.home_page.show()
-        self.home_page.tiles[0].setFocus(Qt.OtherFocusReason)
+        self.home_page.search.setFocus(Qt.OtherFocusReason)
 
     def select(self, theme, experiment=None):
         self.space_editor.hide()
         self.axis_editor.hide()
-        self.rail.show()
+        self.physical_picker.setCurrentIndex(self.physical_picker.findData('library'))
+        self.theme_bar.show()
         if self.home_page.isVisible() and experiment is None and self.current is not None and self.theme == theme:
             self.home_page.hide()
             self.page.show()
-            self.nav[THEMES.index(theme)].setChecked(True)
+            self.view_tabs.show()
             return
         self.home_page.hide()
         self.screen_update.stop()
@@ -373,32 +379,29 @@ class Window(QMainWindow):
         self.ev = self.camera_exposures.get(self.current.key, 2.0 if self.current.key == "window" else 0.0)
         self.last[theme.key] = self.current
         self.params = self.values.setdefault(self.current.key, self.current.defaults())
-        self.nav[THEMES.index(theme)].setChecked(True)
+        self.experiment_title.setText(self.current.name)
+        self.experiment_title.setToolTip(f'{theme.name} · 切换实验')
         if self.page is not None:
             self.desk.removeWidget(self.page)
             self.page.hide()
             self.page.deleteLater()
         self.page = QWidget()
-        col = layout(self.page, spacing=9)
+        self.page.setObjectName("classicBench")
+        self.page.setStyleSheet(shell_styles("classicBench"))
+        col = layout(self.page, spacing=0)
         self.desk.addWidget(self.page)
-        tabs = QHBoxLayout()
-        tabs.setSpacing(7)
-        if theme.key in GROUPS:
-            self.group_navigation(tabs, theme)
-        else:
-            for exp in theme.experiments:
-                b = button(exp.name, "tab", lambda checked, e=exp: self.select(theme, e))
-                b.setCheckable(True)
-                b.setChecked(exp == self.current)
-                tabs.addWidget(b)
-        tabs.addStretch()
-        col.addLayout(tabs)
-        row = QHBoxLayout()
-        row.setSpacing(12)
-        col.addLayout(row, 1)
-        observations, obs = card(pad=14)
-        row.addWidget(observations, 3)
-        screen_header = QHBoxLayout()
+        row = BenchSplit(Qt.Horizontal, inspector_width, '左右拖动，调整参数栏宽度')
+        col.addWidget(row, 1)
+        observations, obs = card("classicCanvas", pad=3)
+        obs.setSpacing(2)
+        row.addWidget(observations)
+        if self.view_tabs is not None:
+            self.classic_tools.removeWidget(self.view_tabs)
+            self.view_tabs.hide()
+            self.view_tabs.deleteLater()
+        self.view_tabs = QWidget()
+        self.classic_tools.addWidget(self.view_tabs)
+        screen_header = layout(self.view_tabs, False, spacing=4)
         self.view_group = QButtonGroup(self.page)
         self.view_buttons = {}
         self.has_camera = self.current.key in IMAGE_PLANES
@@ -424,23 +427,32 @@ class Window(QMainWindow):
                 title, "viewTab", lambda checked, mode=key: self.change_view(mode)
             )
             switch.setCheckable(True)
+            switch.setStyleSheet('QPushButton {background:transparent;border:1px solid transparent;padding:2px 7px;} QPushButton:checked {background:#302038;border-color:#52405b;} QPushButton:hover {border-color:#65566c;}')
             self.view_group.addButton(switch)
             self.view_buttons[key] = switch
             screen_header.addWidget(switch)
-        screen_header.addStretch()
-        obs.addLayout(screen_header)
         self.view_stack = ViewStack()
-        obs.addWidget(self.view_stack, 1)
+        self.stage_split = BenchSplit(Qt.Vertical, lambda span: .33*span, '上下拖动，调整结果图高度')
+        obs.addWidget(self.stage_split, 1)
+        self.stage_split.addWidget(self.view_stack)
+        self.result_plots = QWidget()
+        preview = layout(self.result_plots, False, spacing=4)
+        self.preview_field = FieldView(); self.preview_field.setMinimumHeight(128)
+        self.preview_graph = CurveView(); self.preview_graph.setMinimumHeight(128)
+        for plot in (self.preview_field, self.preview_graph):
+            plot.setAttribute(Qt.WA_TransparentForMouseEvents)
+            preview.addWidget(plot, 1)
+        self.stage_split.addWidget(self.result_plots)
         self.bench = BenchView()
         self.bench.parameterDragged.connect(self.drag_parameter)
         self.bench.setAccessibleName("三维光学台，拖动旋转，滚轮缩放")
         self.view_stack.addWidget(self.bench)
         if self.current.key == "rect_cavity":
-            self.volume = CavityVolume()
+            self.volume = CavityVolume(external_slice=True)
             self.volume.sliceChanged.connect(lambda val: self.drag_parameter("slice", val))
             self.view_stack.addWidget(self.volume)
         if self.current.key == "vectorlight":
-            self.scope = VectorScope()
+            self.scope = VectorScope(external_probe=True)
             self.scope.parameterDragged.connect(self.drag_parameter)
             self.view_stack.addWidget(self.scope)
         if self.has_camera:
@@ -472,36 +484,42 @@ class Window(QMainWindow):
         self.play_button = button("", "tool", self.toggle_path)
         tools.addWidget(self.play_button)
         tools.addWidget(button("复位视角", "tool", self.bench.reset_camera))
-        tools.addStretch()
         self.bench_hint = label("", "scale", True)
-        tools.addWidget(self.bench_hint)
-        obs.addWidget(self.bench_tools)
+        self.bench_hint.setParent(self.bench_tools);self.bench_hint.hide()
         if self.current.key == "vectorlight":
             self.clock_tools = QWidget()
-            clock_row = layout(self.clock_tools, False)
-            self.clock_button = button("播放时间演化", "tool", self.toggle_scan)
-            self.step_button = button("前进 ¼ 周期", "tool", self.step_vector_time)
+            transport = layout(self.clock_tools, spacing=4)
+            clock_row = QHBoxLayout();transport.addLayout(clock_row)
+            self.clock_button = button("播放", "tool", self.toggle_scan)
+            self.step_button = button("¼ 周期", "tool", self.step_vector_time)
+            self.step_button.setToolTip('前进 ¼ 周期');self.step_button.setAccessibleName('前进 ¼ 周期')
             clock_row.addWidget(self.clock_button)
             clock_row.addWidget(self.step_button)
-            clock_row.addStretch()
-            obs.addWidget(self.clock_tools)
+            self.playback_speed = QComboBox()
+            self.playback_speed.setAccessibleName("偏振动画播放速度")
+            self.playback_speed.setToolTip("改变动画播放速度；时间读数仍以光学周期 T 计。")
+            for rate in (0.25, 0.5, 1.0, 2.0):
+                self.playback_speed.addItem(f"{rate:g}×", rate)
+            self.playback_speed.setCurrentIndex(self.playback_speed.findData(self.vector_playback_rate))
+            self.playback_speed.currentIndexChanged.connect(self.set_vector_speed)
+            clock_row.addWidget(self.playback_speed)
+            clock_row = QHBoxLayout();transport.addLayout(clock_row)
+            clock_row.addWidget(label('探针 z/λ','scale'))
+            self.probe_slider=QSlider(Qt.Horizontal);self.probe_slider.setRange(0,200)
+            self.probe_slider.setAccessibleName('光场探针位置');clock_row.addWidget(self.probe_slider,1)
+            self.probe_slider.valueChanged.connect(lambda tick:self.drag_parameter('probe',tick/100))
+            self.sample_time=label('','scale');clock_row.addWidget(self.sample_time)
         if self.has_camera:
             self.clipping = label("", "status")
             obs.addWidget(self.clipping)
         self.scale = label("", "scale", True)
-        obs.addWidget(self.scale)
-        obs.addWidget(rule())
-        metrics = QGridLayout()
-        metrics.setVerticalSpacing(4)
-        metrics.setHorizontalSpacing(9)
-        self.metrics = []
-        self.metric_layout = metrics
-        self.metric_shape = None
-        obs.addLayout(metrics)
-        aside, side = card(pad=13)
-        aside.setMinimumWidth(242)
-        aside.setMaximumWidth(326)
-        row.addWidget(aside, 1)
+        if self.current.key == "vectorlight":
+            self.scope.hintChanged.connect(self.refresh_scope_hint)
+        self.scale.setParent(self.page);self.scale.hide()
+        self.readouts=ReadoutStrip();obs.addWidget(self.readouts)
+        aside, side = card("classicInspector", pad=10)
+        aside.setMinimumWidth(235)
+        row.addWidget(aside)
         side.addWidget(label("实验参数", "section"))
         scroller = ParameterScroll()
         scroller.setAccessibleName("实验参数")
@@ -510,6 +528,11 @@ class Window(QMainWindow):
         inner = QWidget()
         inner.setObjectName("parameterArea")
         controls = layout(inner, pad=2, spacing=9)
+        controls.addWidget(self.bench_tools)
+        if self.current.key == 'vectorlight':
+            controls.addWidget(self.scope.toolbar)
+            controls.addWidget(self.scope.view)
+            controls.addWidget(self.clock_tools)
         self.controls = {}
         self.polar_action_hint = None
         action_lab = polar_catalog.ACTION_LABS.get(self.current.key)
@@ -583,30 +606,9 @@ class Window(QMainWindow):
         self.lesson_button = button("现象讲解", "primary", self.open_lesson)
         side.addWidget(self.lesson_button)
         self.result = None
-        self.change_view(DEFAULT_VIEWS.get(self.current.key, "bench"))
+        self.change_view({'vectorlight':'scope', 'rect_cavity':'volume'}.get(self.current.key, 'bench'))
         self.sync_controls()
         self.render()
-
-    def group_navigation(self, tabs, theme):
-        by_key = {e.key: e for e in theme.experiments}
-        for name, keys in GROUPS[theme.key]:
-            group = (theme.key, name)
-            active = self.current.key in keys
-            if active:
-                self.last_in_group[group] = self.current.key
-                current_keys = keys
-            switch = button(name, "tab", lambda _, g=group, first=keys[0]:
-                            self.select(theme, by_key[self.last_in_group.get(g, first)]))
-            switch.setCheckable(True)
-            switch.setChecked(active)
-            tabs.addWidget(switch)
-        picker = QComboBox()
-        picker.setAccessibleName("选择本组实验")
-        for key in current_keys:
-            picker.addItem(by_key[key].name, key)
-        picker.setCurrentIndex(current_keys.index(self.current.key))
-        picker.activated[int].connect(lambda i: self.select(theme, by_key[picker.itemData(i)]))
-        tabs.addWidget(picker)
 
     def load_preset(self, index):
         if index < 1:
@@ -662,9 +664,15 @@ class Window(QMainWindow):
         self.scan_button.setText("扫描" + self.scan_knob.label)
         self.update_path()
 
+    def set_vector_speed(self, index):
+        if self.scan_timer.isActive():
+            self.scan_start = self.params["time"]
+            self.scan_clock.restart()
+        self.vector_playback_rate = self.playback_speed.itemData(index)
+
     def advance_scan(self):
         k = self.scan_knob
-        interval = 4500 if self.current.key == "vectorlight" else 20000
+        interval = 4500 / self.vector_playback_rate if self.current.key == "vectorlight" else 20000
         elapsed = self.scan_start + self.scan_clock.elapsed() / interval
         if k.key == "time":
             # Play physical time forwards. A finite wave-packet run ends at its last sample.
@@ -692,7 +700,10 @@ class Window(QMainWindow):
         self.view_stack.setCurrentWidget(widget)
         self.view_stack.updateGeometry()
         self.bench_tools.setVisible(mode == "bench")
+        self.result_plots.setVisible(mode in ('bench', 'scope', 'volume', 'surface'))
+        self.stage_split.rebalance()
         if self.current.key == "vectorlight":
+            self.scope.toolbar.setVisible(mode == 'scope');self.scope.view.setVisible(mode == 'scope')
             self.clock_tools.setVisible(mode == "scope")
         self.scan_button.setVisible(mode not in ("scope","surface") and (mode != "bench" or self.scan_knob.key != "time"))
         if self.has_camera:
@@ -708,7 +719,8 @@ class Window(QMainWindow):
         if physical_time:
             self.play_button.setText("暂停时间演化" if self.scan_timer.isActive() else "播放时间演化")
             if self.current.key == "vectorlight":
-                self.clock_button.setText(self.play_button.text())
+                self.clock_button.setText('暂停' if self.scan_timer.isActive() else '播放')
+                self.clock_button.setAccessibleName(self.play_button.text())
         else:
             self.play_button.setText("暂停光路动画" if self.play_path else "播放光路动画")
 
@@ -887,40 +899,41 @@ class Window(QMainWindow):
         self.result = self.current.solve(inputs)
         self.bench_dirty = True
         self.update_view()
-        res = self.result
-        count = len(res.readings)
-        while len(self.metrics) < count:
-            item = QWidget()
-            stack = layout(item, spacing=0)
-            value = MetricValue()
-            name = label("", "metricLabel", True)
-            stack.addWidget(value)
-            stack.addWidget(name)
-            self.metrics.append((item, value, name))
-        cols = 2 if count > 3 else min(3, count)
-        if self.metric_shape != (count, cols):
-            for i, (item, _, _) in enumerate(self.metrics):
-                self.metric_layout.removeWidget(item)
-                if i < count:
-                    self.metric_layout.addWidget(item, i // cols, i % cols)
-            for col in range(max(cols, self.metric_layout.columnCount())):
-                self.metric_layout.setColumnStretch(col, int(col < cols))
-            self.metric_shape = count, cols
-        for i, (w, val, lbl) in enumerate(self.metrics):
-            w.setVisible(i < len(res.readings))
-            if i < len(res.readings):
-                name, value = res.readings[i]
-                lbl.setText(name)
-                val.setText(value)
+
+    def refresh_scope_hint(self, hint):
+        self.scale.setText(hint)
+        self.scope.setToolTip(hint)
+        self.readouts.set_readings(self.readouts.rows, hint)
 
     def update_view(self):
+        self.render_view()
+        if not self.result_plots.isHidden():
+            panels = self.result.panels
+            index = 1 if self.current.key == 'vectorlight' else IMAGE_PLANES.get(self.current.key, 0)
+            self.preview_field.update_data(panels[index:index+1])
+            self.preview_field.setMinimumWidth(0)
+            self.preview_graph.update_data(self.result.trace)
+            self.preview_graph.setToolTip(self.result.trace.title)
+        readings = self.result.readings
+        if self.current.key == "vectorlight":
+            values = dict(readings)
+            primary = ('合成偏振态','瞬时能流','探针距原点')
+            readings = [(f"合成偏振态 · δ = {self.params['delta']:g}°", values[primary[0]]),
+                        (primary[1],values[primary[1]]),(primary[2],values[primary[2]])] + [
+                            (k,v) for k,v in readings if k not in primary]
+        self.readouts.set_readings(readings,self.scale.text())
+        self.view_stack.currentWidget().setToolTip(self.scale.text())
+
+    def render_view(self):
         if self.mode == "volume":
             self.volume.set_mode(self.params)
-            self.scale.setText("拖动腔体旋转 · 滚轮缩放 · 拖动底部标尺移动剖面 · 双击复位")
+            self.scale.setText("拖动腔体旋转 · 滚轮缩放 · 在右侧移动剖面 · 双击复位")
             return
         if self.mode == "scope":
             self.scope.set_fields(self.params)
-            self.scale.setText("拖动上图探针选位置　·　下图显示该截面的端点轨迹")
+            self.probe_slider.blockSignals(True);self.probe_slider.setValue(round(100*self.params['probe']));self.probe_slider.blockSignals(False)
+            self.sample_time.setText(f"{self.params['probe']:.2f}    t/T  {self.params['time']:.3f}")
+            self.scale.setText(self.scope.hint)
             return
         if self.mode == "surface":
             self.surface.set_panel(next((p for p in self.result.panels if p.palette == "height"), None))
@@ -1001,6 +1014,7 @@ class Window(QMainWindow):
             self.screen_update.stop()
             self.render()
         self.lesson_page = LessonPage(self.current, self.result.readings, self.back_to_experiment)
+        self.view_tabs.hide()
         self.page.hide()
         self.desk.addWidget(self.lesson_page)
         self.lesson_page.back.setFocus()
@@ -1014,6 +1028,7 @@ class Window(QMainWindow):
 
     def back_to_experiment(self):
         self.dismiss_lesson()
+        self.view_tabs.show()
         self.page.show()
         self.lesson_button.setFocus()
 

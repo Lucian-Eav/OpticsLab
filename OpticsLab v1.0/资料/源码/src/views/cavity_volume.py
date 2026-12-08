@@ -62,10 +62,11 @@ def _texture(painter, corners, image):
 class CavityVolume(QWidget):
     sliceChanged = pyqtSignal(float)
 
-    def __init__(self):
+    def __init__(self, external_slice=False):
         super().__init__()
+        self.external_slice = external_slice
         self.setMinimumHeight(195)
-        self.setAccessibleName("三维腔模，拖动旋转，底部标尺移动剖面")
+        self.setAccessibleName('三维腔模，拖动旋转，在右侧移动剖面' if external_slice else '三维腔模，拖动旋转，底部标尺移动剖面')
         self.values = None
         self.drag = None
         self.slicing = False
@@ -85,7 +86,7 @@ class CavityVolume(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
-            self.slicing = self.rail.adjusted(-8, -8, 8, 8).contains(event.pos())
+            self.slicing = not self.external_slice and self.rail.adjusted(-8, -8, 8, 8).contains(event.pos())
             if self.slicing:
                 self._set_slice(event.x())
             else:
@@ -179,6 +180,8 @@ class CavityVolume(QWidget):
             p.drawEllipse(QPointF(x, 18), 3.5, 3.5)
             p.setPen(Qt.white)
             p.drawText(QPointF(x+8, 22), text)
+        if self.external_slice:
+            return
         self.rail = QRectF(18, self.height()-25, max(45, self.width()-175), 8)
         y = self.rail.center().y()
         p.setPen(QPen(QColor("#52545d"), 2))

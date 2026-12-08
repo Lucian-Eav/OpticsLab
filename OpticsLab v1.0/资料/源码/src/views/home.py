@@ -4,7 +4,7 @@ import math
 
 from PyQt5.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt5.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
-from PyQt5.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+from PyQt5.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
                              QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from ..experiments import THEMES
@@ -111,24 +111,21 @@ class HomePage(QScrollArea):
         col = QVBoxLayout(content)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(17)
-        if back is not None:
-            go_back = QPushButton("返回自由光学台")
-            go_back.setObjectName("quiet")
-            go_back.setCursor(Qt.PointingHandCursor)
-            go_back.clicked.connect(back)
-            col.addWidget(go_back, 0, Qt.AlignLeft)
-        col.addStretch(2)
+        col.addStretch(1)
         hero = QHBoxLayout()
         hero.setSpacing(14)
         words = QVBoxLayout()
         words.setSpacing(0)
         words.addStretch()
-        brand = QLabel("OpticsLab")
-        brand.setObjectName("homeTitle")
-        words.addWidget(brand)
-        subject = QLabel("专题实验库")
-        subject.setObjectName("homeSubject")
+        subject = QLabel("经典实验库")
+        subject.setObjectName("lessonTitle")
         words.addWidget(subject)
+        words.addSpacing(10)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("查找实验或主题")
+        self.search.setAccessibleName("查找经典实验")
+        self.search.setClearButtonEnabled(True)
+        words.addWidget(self.search)
         words.addStretch()
         hero.addLayout(words, 3)
         hero.addWidget(PolarizationMark(), 5)
@@ -137,13 +134,50 @@ class HomePage(QScrollArea):
         rule.setObjectName("rule")
         rule.setFixedHeight(1)
         col.addWidget(rule)
-        grid = QGridLayout()
+        self.categories = QWidget()
+        grid = QGridLayout(self.categories)
+        grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(10)
         self.tiles = []
         for idx, theme in enumerate(THEMES):
             tile = ThemeButton(theme, enter)
             self.tiles.append(tile)
             grid.addWidget(tile, idx // 3, idx % 3)
-        col.addLayout(grid)
+        col.addWidget(self.categories)
+        self.results = QListWidget()
+        self.results.setAccessibleName("匹配的经典实验")
+        self.results.setMinimumHeight(136)
+        self.results.setVisible(False)
+        self.empty = QLabel("没有匹配的实验")
+        self.empty.hide()
+        col.addWidget(self.results)
+        col.addWidget(self.empty)
+        self.search.textChanged.connect(self.filter_experiments)
+        self.search.returnPressed.connect(lambda: self.open_result(self.results.currentItem()))
+        self.results.itemActivated.connect(self.open_result)
+        self.results.itemClicked.connect(self.open_result)
+        self.enter = enter
         col.addStretch(3)
         self.setWidget(body)
+
+    def filter_experiments(self, text):
+        query = text.strip().casefold()
+        self.results.clear()
+        self.categories.setVisible(not query)
+        if query:
+            for theme_index, theme in enumerate(THEMES):
+                for exp_index, exp in enumerate(theme.experiments):
+                    if query in f"{theme.name} {exp.name}".casefold():
+                        item = QListWidgetItem(f"{exp.name}　·　{theme.name}")
+                        item.setData(Qt.UserRole, (theme_index, exp_index))
+                        self.results.addItem(item)
+        self.results.setVisible(self.results.count() > 0)
+        self.empty.setVisible(bool(query) and not self.results.count())
+        if self.results.count():
+            self.results.setCurrentRow(0)
+
+    def open_result(self, item):
+        if item is not None and self.isVisible():
+            theme_index, exp_index = item.data(Qt.UserRole)
+            theme = THEMES[theme_index]
+            self.enter(theme, theme.experiments[exp_index])

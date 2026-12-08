@@ -5,15 +5,16 @@ from pathlib import Path
 
 from PyQt5.QtCore import QIODevice, QObject, QRunnable, QSaveFile, QThreadPool, QTimer, Qt, pyqtSignal
 from PyQt5.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QAbstractItemView, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea,
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from ..axis_backends import focus_image
+from ..axis_paraxial import focus_image
 from ..axis_model import Bench, LABELS, MAX_JSON_CHARS, PRESETS, SPECS, Z_MAX_MM, Z_MIN_MM, new_element, validate
 from ..axis_wave import solve_wave
 from .axis_canvas import AxisRail, CameraField
+from .workbench_chrome import BenchSplit, inspector_width, file_button, shell_styles, tool_row
 
 
 SHORT_NAMES = {
@@ -22,24 +23,16 @@ SHORT_NAMES = {
     "waveplate": "波片", "camera": "相机",
 }
 
-STYLE = """
-QWidget#axisEditor { background: #09090b; }
-QFrame#axisCard { background: #131215; border: 1px solid #353038; border-radius: 7px; }
-QLabel#axisTitle { font-size: 23px; font-weight: 600; }
-QLabel#axisHeading { font-size: 15px; font-weight: 600; }
-QLabel#axisCaption { color: #b9b1c1; font-size: 12px; }
-QLabel#axisStatus { color: #c8b3de; font-size: 12px; }
-QWidget#axisEditor QPushButton { padding: 4px 8px; min-height: 19px; font-size: 13px; }
-QPushButton#axisTile { background: #25202c; border-color: #48394e; text-align: left; }
-QPushButton#axisTile:hover { background: #3c2a4b; border-color: #a77ac4; }
-QPushButton#axisTile:disabled { color: #9b92a1; background: #1a181d; border-color: #342d38; }
-QWidget#axisEditor QListWidget { border: none; background: #101013; padding: 1px; }
-QWidget#axisEditor QListWidget::item { padding: 5px 3px; font-size: 12px; }
-QWidget#axisEditor QListWidget::item:selected { background: #392b46; }
-QWidget#axisEditor QComboBox, QWidget#axisEditor QDoubleSpinBox {
-    min-height: 19px; padding: 3px 6px; font-size: 13px;
-}
-QWidget#axisParams { background: #131215; }
+STYLE = shell_styles("axisEditor") + """
+QFrame#axisStage { background:#111014; border-top:1px solid #37313d; }
+QFrame#axisInspector { background:#18171d; border-left:1px solid #37313d; }
+QWidget#axisParams, QScrollArea#axisScroll { background:#18171d; border:0; }
+QLabel#axisHeading { font-size:14px; font-weight:600; color:#f4eef9; }
+QLabel#axisCaption { color:#d3c9dd; font-size:12px; }
+QLabel#axisStatus { color:#b5acbd; font-size:11px; }
+QWidget#axisEditor QListWidget { border:1px solid #403b46; border-radius:3px; background:#100f14; padding:1px; }
+QWidget#axisEditor QListWidget::item { padding:3px 5px; font-size:12px; }
+QWidget#axisEditor QListWidget::item:selected { background:#43304f; color:#fff; }
 """
 
 
@@ -59,12 +52,12 @@ def _button(text, action=None):
     return button
 
 
-def _card():
+def _panel(name):
     frame = QFrame()
-    frame.setObjectName("axisCard")
+    frame.setObjectName(name)
     layout = QVBoxLayout(frame)
-    layout.setContentsMargins(10, 9, 10, 10)
-    layout.setSpacing(7)
+    layout.setContentsMargins(10, 7, 10, 7)
+    layout.setSpacing(5)
     return frame, layout
 
 
@@ -91,7 +84,7 @@ class _Calculation(QRunnable):
 
 
 class AxisEditor(QWidget):
-    def __init__(self, open_library, open_backends=None, open_space=None):
+    def __init__(self, open_library, *, open_space=None):
         super().__init__()
         self.setObjectName("axisEditor")
         self.setStyleSheet(STYLE)
@@ -111,105 +104,96 @@ class AxisEditor(QWidget):
         self._timer.timeout.connect(self._calculate)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 9, 12, 7)
-        root.setSpacing(8)
-        header = QHBoxLayout()
-        header.addWidget(_label("同轴光学台", "axisTitle"))
-        header.addSpacing(4)
-        for title, handler in (("新建", self.new_file), ("打开", self.open_file), ("保存", self.save_file)):
-            header.addWidget(_button(title, handler))
-        self.preset_button = _button("预设")
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        header, actions = tool_row()
+        self.preset_button = _button("示例光路")
+        self.preset_button.setAccessibleName("同轴光路示例")
         menu = QMenu(self.preset_button)
         for name in PRESETS:
             menu.addAction(name, lambda checked=False, name=name: self.load_preset(name))
         self.preset_button.setMenu(menu)
-        header.addWidget(self.preset_button)
-        header.addStretch()
-        if open_space:
-            header.addWidget(_button("三维自由搭建", open_space))
-        if open_backends:
-            header.addWidget(_button("应用光学 / Zemax", open_backends))
-        header.addWidget(_button("实验库", open_library))
-        root.addLayout(header)
-        columns = QHBoxLayout()
-        columns.setSpacing(8)
-        root.addLayout(columns, 1)
-
-        palette, palette_box = _card()
-        palette.setFixedWidth(167)
-        columns.addWidget(palette)
-        palette_box.addWidget(_label("添加器件", "axisHeading"))
-        tiles = QGridLayout()
-        tiles.setSpacing(4)
+        actions.addWidget(self.preset_button)
+        actions.addWidget(file_button(self, self.new_file, self.open_file, self.save_file))
+        self.doc_label = _label("")
+        self.doc_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.doc_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        root.addWidget(header)
+        header.setAccessibleName("同轴光学台工具")
         self.tiles = {}
-        for i, kind in enumerate(SPECS):
+        for kind in SPECS:
             tile = _button(SHORT_NAMES.get(kind, LABELS[kind]), lambda kind=kind: self.add_element(kind))
-            tile.setObjectName("axisTile")
             tile.setToolTip(f"添加{LABELS[kind]}")
             tile.setAccessibleName(f"添加{LABELS[kind]}")
-            tiles.addWidget(tile, i // 2, i % 2)
+            actions.addWidget(tile)
             self.tiles[kind] = tile
-        palette_box.addLayout(tiles)
-        palette_box.addSpacing(5)
-        palette_box.addWidget(_label("光路器件", "axisHeading"))
-        self.element_list = QListWidget()
-        self.element_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.element_list.setAccessibleName("按光轴位置排列的器件")
-        self.element_list.currentItemChanged.connect(self._list_selected)
-        palette_box.addWidget(self.element_list, 1)
-        palette_box.addWidget(_label("列表编号对应光轴标记", wrap=True))
+        actions.addWidget(self.doc_label, 1)
 
-        center = QVBoxLayout()
-        center.setSpacing(8)
-        columns.addLayout(center, 1)
-        rail_card, rail_box = _card()
+        columns = BenchSplit(Qt.Horizontal, inspector_width, '左右拖动，调整属性栏宽度')
+        root.addWidget(columns, 1)
+        workspace = QWidget()
+        center = QVBoxLayout(workspace)
+        center.setContentsMargins(0, 0, 0, 0)
+        center.setSpacing(0)
+        columns.addWidget(workspace)
+        rail_card, rail_box = _panel("axisStage")
         rail_head = QHBoxLayout()
         rail_head.addWidget(_label("光轴", "axisHeading"))
-        self.doc_label = _label("")
-        self.doc_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        rail_head.addWidget(self.doc_label, 1)
-        rail_head.addWidget(_label("z / mm  →"))
+        rail_head.addStretch()
+        rail_head.addWidget(_label("z / mm  →", "axisStatus"))
         rail_box.addLayout(rail_head)
         self.rail = AxisRail()
         self.rail.selected.connect(self.select_element)
         self.rail.moved.connect(self.move_element)
         rail_box.addWidget(self.rail, 1)
-        center.addWidget(rail_card, 2)
+        center.addWidget(rail_card, 3)
 
-        field_card, field_box = _card()
+        field_card, field_box = _panel("axisStage")
         field_head = QHBoxLayout()
         field_head.addWidget(_label("CMOS 光强", "axisHeading"))
         field_head.addStretch()
         self.cameras = QComboBox()
         self.cameras.setAccessibleName("选择探测面")
-        self.cameras.setMinimumWidth(155)
         self.cameras.currentIndexChanged.connect(self._choose_camera)
-        field_head.addWidget(self.cameras)
+        self.exposure = QComboBox()
+        self.exposure.addItems(("固定曝光 · 入射峰值", "自动曝光 · 当前峰值"))
+        self.exposure.setAccessibleName("相机灰度标度")
+        self.exposure.setToolTip("设置相机灰度显示的归一化基准")
+        self.exposure.currentIndexChanged.connect(self._render_wave)
         field_box.addLayout(field_head)
         self.field = CameraField()
         field_box.addWidget(self.field, 1)
         self.reading = _label("", wrap=True)
         field_box.addWidget(self.reading)
-        center.addWidget(field_card, 3)
+        center.addWidget(field_card, 2)
 
-        inspector, inspector_box = _card()
-        inspector.setFixedWidth(195)
+        inspector, inspector_box = _panel("axisInspector")
+        inspector.setMinimumWidth(215)
         columns.addWidget(inspector)
-        inspector_box.addWidget(_label("器件参数", "axisHeading"))
-        self.selected_label = _label("未选择器件")
+        inspector_box.addWidget(_label("光路器件", "axisHeading"))
+        self.element_list = QListWidget()
+        self.element_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.element_list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.element_list.setAccessibleName("按光轴位置排列的器件")
+        self.element_list.setMinimumHeight(63)
+        self.element_list.setMaximumHeight(112)
+        self.element_list.currentItemChanged.connect(self._list_selected)
+        inspector_box.addWidget(self.element_list)
+        self.selected_label = _label("", "axisHeading")
         inspector_box.addWidget(self.selected_label)
         self.param_scroll = QScrollArea()
+        self.param_scroll.setObjectName("axisScroll")
         self.param_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.param_scroll.setWidgetResizable(True)
         inspector_box.addWidget(self.param_scroll, 1)
-        inspector_box.addWidget(_label("相机灰度"))
-        self.exposure = QComboBox()
-        self.exposure.addItems(("固定曝光 · 入射峰值", "自动曝光 · 当前峰值"))
-        self.exposure.setAccessibleName("相机灰度标度")
-        self.exposure.currentIndexChanged.connect(self._render_wave)
-        inspector_box.addWidget(self.exposure)
+        observation = QGridLayout()
+        observation.addWidget(_label('探测面'), 0, 0)
+        observation.addWidget(self.cameras, 0, 1)
+        observation.addWidget(_label('曝光'), 1, 0)
+        observation.addWidget(self.exposure, 1, 1)
+        observation.setColumnStretch(1, 1)
+        inspector_box.addLayout(observation)
         self.focus_label = _label("", wrap=True)
-        self.focus_label.setMinimumHeight(self.focus_label.fontMetrics().lineSpacing() * 2 + 6)
         inspector_box.addWidget(self.focus_label)
         self.focus_button = _button("将 CMOS 移到像面", self.align_camera)
         self.focus_button.setToolTip("把当前探测面移到近轴几何光学的实像位置。")
@@ -217,9 +201,11 @@ class AxisEditor(QWidget):
         self.remove_button = _button("移除所选器件", self.remove_selected)
         inspector_box.addWidget(self.remove_button)
 
+        footer, messages = tool_row()
         self.status = _label("", "axisStatus")
         self.status.setWordWrap(True)
-        root.addWidget(self.status)
+        messages.addWidget(self.status, 1)
+        root.addWidget(footer)
         self.set_bench(Bench())
 
     def _element(self, element_id):
@@ -227,6 +213,10 @@ class AxisEditor(QWidget):
 
     def _ordered(self):
         return self.bench.ordered()
+
+    def snapshot(self):
+        """Copy this prescription, including unsaved edits and the active camera."""
+        return Bench.from_json(self.bench.to_json()), self.camera_id, self._name
 
     def set_bench(self, bench, name="未命名光路", path=None):
         """Install a whole validated document, as used by Open/New/Preset."""
@@ -258,7 +248,7 @@ class AxisEditor(QWidget):
         self.element_list.clear()
         self.cameras.clear()
         for index, e in enumerate(ordered, 1):
-            title = f"{index:02d}  {SHORT_NAMES.get(e.kind, LABELS[e.kind])}  {e.z_mm:g}"
+            title = f"{index:02d}  {SHORT_NAMES.get(e.kind, LABELS[e.kind])}  {e.z_mm:g} mm"
             item = QListWidgetItem(title)
             item.setData(Qt.UserRole, e.id)
             item.setToolTip(f"{LABELS[e.kind]}  ·  z = {e.z_mm:g} mm")
@@ -357,7 +347,7 @@ class AxisEditor(QWidget):
         box.setSpacing(5)
         box.setContentsMargins(0, 0, 4, 0)
         e = self._element(self.selected_id)
-        self.selected_label.setText(LABELS[e.kind] if e else "未选择器件")
+        self.selected_label.setText(f"{LABELS[e.kind]}参数" if e else "器件参数")
         if e:
             box.addWidget(_label("光轴位置 z / mm"))
             z = self._spin(Z_MIN_MM, Z_MAX_MM, 1, 2, e.z_mm)
@@ -383,7 +373,7 @@ class AxisEditor(QWidget):
                 signal.connect(lambda value, key=spec.key, eid=e.id: self._edit_param(eid, key, value))
             z.setAccessibleName("光轴位置 z / mm")
         else:
-            box.addWidget(_label("从左侧添加器件，或选择光轴上的器件。", wrap=True))
+            box.addWidget(_label("从上方添加器件，或在光轴上选择器件。", wrap=True))
         box.addStretch()
         self.param_scroll.setWidget(body)
 

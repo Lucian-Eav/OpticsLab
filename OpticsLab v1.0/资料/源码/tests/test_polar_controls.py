@@ -39,11 +39,7 @@ class PolarChapterControls(unittest.TestCase):
         w.step_button.click()
         self.assertFalse(w.scan_timer.isActive())
         self.assertEqual(w.params["time"],.25)
-        w.scope.grab()
-        rail = w.scope.rail
-        pos = rail.center()
-        pos.setX(rail.left()+rail.width()*.75)
-        QTest.mouseClick(w.scope,Qt.LeftButton,pos=pos.toPoint())
+        w.probe_slider.setValue(150)
         self.assertAlmostEqual(w.params["probe"],1.5,delta=.02)
         w.controls["observe"].input.setCurrentIndex(1)
         w.render()

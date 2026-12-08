@@ -1,24 +1,25 @@
-"""Applied-optics calculations for the editable axis bench.
+"""Applied-optics calculators for independent prescriptions and lens files.
 
 An extension calls ``register_backend(Backend(key, title, description, calculate))``
 at startup. ``calculate(request: AnalysisRequest) -> AnalysisResult`` runs off the
-GUI thread and must not mutate the bench or access widgets. The dialog lists every
+GUI thread and must not mutate the bench or access widgets. The workspace lists every
 registered backend. Metrics are (label, formatted value including unit) pairs.
 """
 
 from __future__ import annotations
 
 import json
-import math
 import os
 import shutil
 import subprocess
 import tempfile
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 from .axis_model import Bench
+from .axis_paraxial import GeometryError, ParaxialImage, focus_image, paraxial_image
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,7 @@ class Backend:
     description: str
     calculate: Callable[[AnalysisRequest], AnalysisResult]
     file_filter: str = ""
+    uses_bench: bool = True
 
 
 _backends: dict[str, Backend] = {}
@@ -58,90 +60,6 @@ def register_backend(backend: Backend) -> None:
 
 def registered_backends() -> tuple[Backend, ...]:
     return tuple(_backends.values())
-
-
-@dataclass(frozen=True)
-class ParaxialImage:
-    """Ray (y in mm, θ in rad), reference plane just after the last thin lens."""
-
-    object_z: float
-    last_lens_z: float
-    camera_z: float | None
-    lens_count: int
-    a: float
-    b: float
-    c: float
-    d: float
-    image_z: float | None
-    magnification: float | None
-    efl: float | None
-
-
-class GeometryError(ValueError):
-    """The selected path cannot supply an object-to-image conjugate."""
-
-
-def paraxial_image(bench: Bench, camera_id: str | None = None) -> ParaxialImage:
-    """Compute (-B/D, 1/D) after the last lens and EFL=-1/C in air.
-
-    A specified camera terminates the optical train. By default the furthest
-    downstream camera is used, or the end of the bench if there are no cameras.
-    The last explicit upstream object defines the conjugate plane. Stops and
-    polarization/diffraction elements have no first-order refracting power.
-    """
-    path = tuple(bench.ordered())
-    cameras = [i for i, item in enumerate(path) if item.kind == "camera"]
-    camera_z = None
-    if camera_id is not None:
-        cameras = [i for i in cameras if path[i].id == camera_id]
-        if not cameras:
-            raise GeometryError("所选相机不在光具座上。")
-    if cameras:
-        stop = cameras[-1]
-        camera_z = path[stop].z_mm
-        path = path[:stop]
-    object_indices = [i for i, item in enumerate(path) if item.kind == "object"]
-    if not object_indices:
-        raise GeometryError("在待分析的透镜之前放置一个物体，可计算其共轭像面。")
-    object_index = object_indices[-1]
-    object_z = path[object_index].z_mm
-    lenses = [item for item in path[object_index + 1:] if item.kind == "lens"]
-    if not lenses:
-        raise GeometryError("所选光路在物体之后没有透镜。")
-
-    a, b, c, d = 1.0, 0.0, 0.0, 1.0
-    previous_z = object_z
-    # Cancellation scales retain a finite, very weak single lens as powered.
-    power_scale = angle_scale = 0.0
-    for lens in lenses:
-        distance = lens.z_mm - previous_z
-        f = float(lens.params["f_mm"])
-        if not math.isfinite(f) or f == 0:
-            raise GeometryError("透镜焦距必须是非零有限值。")
-        a, b = a + distance * c, b + distance * d  # free space
-        power_scale = abs(c) + abs(a / f)
-        angle_scale = abs(d) + abs(b / f)
-        c, d = c - a / f, d - b / f  # thin lens
-        previous_z = lens.z_mm
-    at_infinity = abs(d) <= 1e-13 * angle_scale
-    afocal = abs(c) <= 1e-13 * power_scale
-    return ParaxialImage(
-        object_z, previous_z, camera_z, len(lenses), a, b, c, d,
-        None if at_infinity else previous_z - b / d,
-        None if at_infinity else 1.0 / d,
-        None if afocal else -1.0 / c,
-    )
-
-
-def focus_image(bench: Bench, camera_id: str | None = None) -> tuple[float, float] | None:
-    """Return (absolute conjugate z in mm, signed lateral M), including virtual images."""
-    try:
-        image = paraxial_image(bench, camera_id)
-    except GeometryError:
-        return None
-    if image.image_z is None or image.magnification is None:
-        return None
-    return image.image_z, image.magnification
 
 
 def _mm(x: float) -> str:
@@ -183,14 +101,19 @@ def _zemax(request: AnalysisRequest) -> AnalysisResult:
     shell = Path(os.environ["SystemRoot"], "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
     script = Path(__file__).resolve().parent / "assets" / "axis_zemax.ps1"
     command = [str(shell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)]
-    with tempfile.TemporaryDirectory(prefix="OpticsLabZOS-") as work:
+    with ExitStack() as session:
+        work = None
         if request.lens_file is not None:
             selected = Path(request.lens_file)
             if selected.suffix.lower() != ".zmx" or not selected.is_file():
                 return AnalysisResult("镜头文件不可用", "请选择已有的顺序模式 .zmx 文件。")
             # A private copy confines any OpticStudio-generated sidecars to this job.
-            copy = Path(work) / "analysis.zmx"
-            shutil.copyfile(selected, copy)
+            try:
+                work = session.enter_context(tempfile.TemporaryDirectory(prefix="OpticsLabZOS-"))
+                copy = Path(work) / "analysis.zmx"
+                shutil.copyfile(selected, copy)
+            except OSError as exc:
+                return AnalysisResult("无法创建镜头副本", f"请检查镜头文件的读取权限与临时目录的写入权限。\n{exc}")
             command.extend(["-LensFile", str(copy)])
         try:
             with subprocess.Popen(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -230,7 +153,7 @@ def _zemax(request: AnalysisRequest) -> AnalysisResult:
     return AnalysisResult("Zemax 顺序镜头的一阶结果", "GetFirstOrderData 读取所选文件副本的当前配置。", rows + installation)
 
 
-register_backend(Backend("abcd", "近轴成像 · ABCD", "计算当前光具座物体的共轭像面、放大率和有效焦距。", _abcd))
+register_backend(Backend("abcd", "近轴成像 · ABCD", "计算薄透镜组的共轭像面、横向放大率和有效焦距。", _abcd))
 register_backend(Backend("zemax", "Zemax · ZOS-API",
                          "启动本机 OpticStudio 独立会话，检测 API 许可。也可选择自包含的顺序 .zmx 镜头，"
-                         "读取其副本的一阶数据。该计算使用文件中的光学系统。", _zemax, "Zemax 顺序镜头 (*.zmx)"))
+                         "读取其副本的一阶数据。", _zemax, "Zemax 顺序镜头 (*.zmx)", uses_bench=False))

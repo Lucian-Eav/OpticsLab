@@ -9,35 +9,31 @@ import numpy as np
 from PyQt5.QtCore import QIODevice, QMimeData, QObject, QRunnable, QSaveFile, Qt, QThreadPool, QTimer, pyqtSignal
 from PyQt5.QtGui import QDrag
 from PyQt5.QtWidgets import (
-    QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QDialog,
-    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton,
-    QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
+    QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
+    QVBoxLayout, QWidget,
 )
 
 from ..space_model import LABELS, MAX_JSON_CHARS, PRESETS, SPECS, Scene, placed_element, validate
 from ..space_solver import trace
 from .axis_canvas import CameraField
 from .space_canvas import SpaceCanvas
+from .workbench_chrome import BenchSplit, inspector_width, file_button, shell_styles, tool_row
 
 
-STYLE = """
-QWidget#spaceEditor { background:#0b0a0d; color:#f5f2fa; }
-QFrame#spaceCard { background:#151318; border:1px solid #37303d; border-radius:7px; }
-QWidget#spaceInspector { background:#151318; }
+STYLE = shell_styles("spaceEditor") + """
+QWidget#spaceInspector, QScrollArea#spaceParameters { background:#18171d; border:0; }
+QWidget#spaceDetector { background:#101013; }
 QWidget#spaceEditor QLabel { color:#f0edf4; }
-QLabel#spaceTitle { font-size:23px; font-weight:600; }
-QLabel#spaceHeading { font-size:15px; font-weight:600; }
-QLabel#spaceNote { color:#bfb6c8; font-size:12px; }
-QLabel#spaceSection { color:#d6b8ef; font-size:12px; font-weight:600; }
-QWidget#spaceEditor QPushButton { min-height:20px; padding:3px 8px; font-size:13px; }
-QPushButton#spaceTile { text-align:left; background:#28232d; border:1px solid #473a51; border-radius:4px; }
-QPushButton#spaceTile:hover { background:#382940; border-color:#aa81bf; }
-QPushButton#spaceTile:disabled { color:#938a9e; background:#1b181d; border-color:#332d36; }
-QWidget#spaceEditor QListWidget { background:#110f13; border:0; border-radius:4px; padding:1px; }
-QWidget#spaceEditor QListWidget::item { color:#dfd8e6; padding:6px 4px; font-size:12px; }
-QWidget#spaceEditor QListWidget::item:selected { color:#fff; background:#493451; }
-QWidget#spaceEditor QComboBox,QWidget#spaceEditor QDoubleSpinBox { min-height:19px; padding:2px 5px; font-size:12px; }
-QWidget#spaceEditor QScrollArea { background:transparent; border:none; }
+QWidget#spaceEditor QLabel#spaceHeading { font-size:14px; font-weight:600; }
+QWidget#spaceEditor QLabel#spaceNote { color:#b5acbd; font-size:11px; }
+QWidget#spaceEditor QLabel#spaceSection { color:#d5c3e4; font-size:12px; font-weight:600; }
+QWidget#spaceEditor QSplitter::handle { background:#37333c; }
+QWidget#spaceEditor QSplitter::handle:hover { background:#806990; }
+QWidget#spaceInspector QLabel#spaceNote { font-size:13px; color:#dedbe1; }
+QWidget#spaceInspector QLabel#spaceSection { font-size:14px; }
+QWidget#spaceInspector QComboBox, QWidget#spaceInspector QDoubleSpinBox {
+    font-size:14px; min-height:25px; }
 """
 
 SHORT = {"source": "光源", "mirror": "反射镜", "splitter": "分束镜", "camera": "相机",
@@ -45,11 +41,18 @@ SHORT = {"source": "光源", "mirror": "反射镜", "splitter": "分束镜", "ca
          "slit": "单缝", "double_slit": "双缝", "object": "物面"}
 COORDS = ("x_mm", "y_mm", "z_mm")
 ANGLES = ("yaw_deg", "pitch_deg", "roll_deg")
+SHELVES = {
+    "常用器件": ("source", "mirror", "splitter", "lens", "phase_plate", "camera", "probe"),
+    "孔径与衍射": ("aperture", "object", "slit", "double_slit", "grating", "zone_plate", "disk_stop"),
+    "光谱与偏振": ("bandpass", "nd_filter", "polarizer", "waveplate", "rotator"),
+    "薄膜与芯片": ("film_stack", "air_gap", "interface", "directional_coupler", "ring_chip"),
+}
 POSE_HELP = ("X、Y 位于台面，Z 是台面以上的高度。位置可输入至 0.000001 mm（1 nm）。\n"
              "偏航从 +X 向 +Y 计，俯仰从水平面向 +Z 计，滚转绕元件法线。"
              "光源沿法线出射，镜面和相机表面垂直于法线。")
 GESTURES = ("拖动空白处旋转视角，滚轮缩放。拖动元件在 XY 平面移动，Shift + 拖动元件改变高度。"
             "中键平移，双击空白处适配视野。")
+CANVAS_HINT = "拖动空白处旋转  ·  拖动器件移动  ·  Shift 拖动升降  ·  滚轮缩放"
 EXPOSURES = (1., 10., .1)
 
 
@@ -68,13 +71,10 @@ def _button(text, action):
     return button
 
 
-def _card():
-    widget = QFrame()
-    widget.setObjectName("spaceCard")
-    layout = QVBoxLayout(widget)
-    layout.setContentsMargins(11, 9, 11, 10)
-    layout.setSpacing(7)
-    return widget, layout
+class _ElementPicker(QComboBox):
+    # Older integrations select scene elements by row on the former list.
+    def setCurrentRow(self, row):
+        self.setCurrentIndex(row)
 
 
 class _Tile(QPushButton):
@@ -127,7 +127,7 @@ class _TraceJob(QRunnable):
 
 
 class SpaceEditor(QWidget):
-    def __init__(self, open_axis, open_library, open_experiment=None):
+    def __init__(self, open_axis=None, open_library=None, open_experiment=None, *, assistant_host=None):
         super().__init__()
         self.open_experiment = open_experiment
         self.setObjectName("spaceEditor")
@@ -144,14 +144,12 @@ class SpaceEditor(QWidget):
         self._timer.timeout.connect(self._calculate)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 9, 12, 7)
-        root.setSpacing(8)
-        header = QHBoxLayout()
-        header.addWidget(_label("三维自由光学台", "spaceTitle"))
-        header.addSpacing(6)
-        for title, action in (("新建", self.new_file), ("打开", self.open_file), ("保存", self.save_file)):
-            header.addWidget(_button(title, action))
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        bar_widget, header = tool_row()
+        root.addWidget(bar_widget)
         self.preset_button = QPushButton("示例光路")
+        self.preset_button.setStyleSheet('QPushButton {font-size:16px;font-weight:600;background:transparent;border:none;padding:2px 20px 2px 3px;}')
         menu = QMenu(self.preset_button)
         menu.addAction("按专题查找搭建光路…", self._coverage_dialog)
         menu.addSeparator()
@@ -165,116 +163,168 @@ class SpaceEditor(QWidget):
             for name in names:
                 group.addAction(name, lambda checked=False, name=name: self.load_preset(name))
         self.preset_button.setMenu(menu)
+        self.preset_button.setAccessibleName("示例光路")
         header.addWidget(self.preset_button)
+        self.file_menu = file_button(self, self.new_file, self.open_file, self.save_file)
+        header.addWidget(self.file_menu)
         self.assistant_dialog = None
-        header.addWidget(_button("实验助手", self.open_assistant))
-        header.addStretch()
-        self.axis_button = _button("二维同轴台", open_axis)
-        self.library_button = _button("经典实验库", open_library)
-        header.addWidget(self.axis_button)
-        header.addWidget(self.library_button)
-        root.addLayout(header)
-
-        columns = QHBoxLayout()
-        columns.setSpacing(8)
-        root.addLayout(columns, 1)
-        palette, box = _card()
-        box.addWidget(_label("器件库", "spaceHeading"))
-        tray = QScrollArea()
-        tray.setWidgetResizable(True)
-        tray.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        tray.setFrameShape(QFrame.NoFrame)
-        tray.setMinimumHeight(145)
-        tray.setMaximumHeight(325)
-        tray_body = QWidget()
-        tray_body.setObjectName("spaceInspector")
-        grid = QGridLayout()
-        grid.setContentsMargins(0, 0, 1, 0)
-        grid.setSpacing(4)
-        for i, kind in enumerate(SPECS):
+        self.assistant_host = assistant_host
+        if assistant_host is None:
+            header.addWidget(_button('AI 助手', self.open_assistant))
+        # Standalone hosts can still supply their own navigation destinations.
+        if open_axis is not None:
+            self.axis_button = _button("二维同轴台", open_axis)
+            header.addWidget(self.axis_button)
+        if open_library is not None:
+            self.library_button = _button("经典实验库", open_library)
+            header.addWidget(self.library_button)
+        self.doc_label = _label()
+        self.doc_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.canvas = SpaceCanvas()
+        bar_widget.setAccessibleName("自由光学台工具")
+        self.category = QComboBox()
+        self.category.setAccessibleName("器件分类")
+        self.category.setToolTip("按类别选择可点击或拖到台面的器件")
+        self.category.addItems(SHELVES)
+        self.shelf, shelf_row = tool_row()
+        root.addWidget(self.shelf)
+        self.add_button=QPushButton('＋ 添加元件');self.add_button.setCheckable(True)
+        self.add_button.toggled.connect(self.shelf.setVisible);header.addStretch();header.addWidget(self.add_button)
+        shelf_row.addWidget(self.category)
+        for kind in SPECS:
             tile = _Tile(kind)
             tile.clicked.connect(lambda checked=False, kind=kind: self.add_element(kind))
-            grid.addWidget(tile, i // 2, i % 2)
             self.tiles[kind] = tile
-        tray_body.setLayout(grid)
-        tray.setWidget(tray_body)
-        for tile in self.tiles.values():
-            tile.ensurePolished()
-        margins = box.contentsMargins()
-        palette.setFixedWidth(grid.minimumSize().width() + margins.left() + margins.right()
-                              + tray.verticalScrollBar().sizeHint().width() + 6)
-        box.addWidget(tray, 2)
-        box.addWidget(_label("单击添加，或拖到台面。", wrap=True))
-        box.addSpacing(5)
-        self.list_label = _label("场景器件", "spaceHeading")
-        box.addWidget(self.list_label)
-        self.element_list = QListWidget()
-        self.element_list.setAccessibleName("场景器件列表")
-        self.element_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.element_list.currentItemChanged.connect(self._list_selected)
-        box.addWidget(self.element_list, 1)
-        self.remove_button = _button("移除所选器件", self.remove_selected)
-        box.addWidget(self.remove_button)
-        columns.addWidget(palette)
+        for kinds in SHELVES.values():
+            for kind in kinds:
+                shelf_row.addWidget(self.tiles[kind])
+        shelf_row.addStretch();self.shelf.hide()
+        self.doc_label.setParent(self);self.doc_label.hide()
+        view = QPushButton("视图")
+        view.setCursor(Qt.PointingHandCursor)
+        menu = QMenu(view)
+        menu.addAction("适应画布", self.canvas.fit_scene)
+        menu.addAction("俯视", self.canvas.top_view)
+        menu.addSeparator()
+        menu.addAction("操作说明", self._help)
+        view.setMenu(menu)
+        header.addWidget(view)
+        self.category.currentTextChanged.connect(self._show_shelf)
+        self._show_shelf(self.category.currentText())
 
-        center = QVBoxLayout()
-        center.setSpacing(8)
-        columns.addLayout(center, 1)
-        viewport, box = _card()
-        bar = QHBoxLayout()
-        self.doc_label = _label("", "spaceHeading")
-        self.doc_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        bar.addWidget(self.doc_label, 1)
-        self.canvas = SpaceCanvas()
-        for label, action in (("俯视", self.canvas.top_view), ("适配视野", self.canvas.fit_scene)):
-            bar.addWidget(_button(label, action))
-        box.addLayout(bar)
+        self.columns = BenchSplit(Qt.Horizontal, inspector_width,
+                                   '左右拖动，调整器件属性栏宽度')
+        root.addWidget(self.columns, 1)
+        self.center = BenchSplit(Qt.Vertical, lambda h: .43*h, '上下拖动，调整相机观测区高度')
+        self.columns.addWidget(self.center)
         self.canvas.selected.connect(self.select_element)
         self.canvas.moved.connect(self.move_element)
         self.canvas.placed.connect(self.add_element)
         self.canvas.setToolTip(GESTURES)
-        box.addWidget(self.canvas, 1)
-        center.addWidget(viewport, 3)
-
-        detector, box = _card()
-        bar = QHBoxLayout()
+        self.center.addWidget(self.canvas)
+        detector = QWidget()
+        detector.setObjectName("spaceDetector")
+        box = QVBoxLayout(detector)
+        box.setSpacing(0)
+        box.setContentsMargins(0, 0, 0, 0)
+        bar_widget, bar = tool_row()
         bar.addWidget(_label("相机光强", "spaceHeading"))
-        bar.addStretch()
         self.cameras = QComboBox()
         self.cameras.setAccessibleName("观测相机")
         self.cameras.currentIndexChanged.connect(self._choose_camera)
-        bar.addWidget(self.cameras)
         self.exposure = QComboBox()
         self.exposure.addItems(("固定曝光 1×", "曝光 10×", "曝光 0.1×"))
         self.exposure.setAccessibleName("相机曝光倍率")
         self.exposure.setToolTip("灰度 = √(光强 × 曝光倍率)，超过白点的像素显示为白色。\n"
                                   "1× 白点为 1 单位光源功率/mm²。中心剖面按当前图像峰值归一。")
         self.exposure.currentIndexChanged.connect(self._render_detector)
-        box.addLayout(bar)
+        bar.addStretch()
+        self.camera_focus = QPushButton('放大观测')
+        self.camera_focus.setCheckable(True)
+        self.camera_focus.setToolTip('用整个画布观察相机，右侧仍可调参')
+        self.camera_focus.toggled.connect(self._focus_camera)
+        bar.addWidget(self.camera_focus)
+        self.detector_toggle = _button("收起", self._toggle_detector)
+        self.detector_toggle.setToolTip("展开或收起强度图与中心剖面")
+        bar.addWidget(self.detector_toggle)
+        box.addWidget(bar_widget)
         self.field = CameraField()
+        self.field.setMinimumHeight(122)
         self.field.setAccessibleName("探测面二维光强和中心行剖面")
         box.addWidget(self.field, 1)
         self.reading = _label("", wrap=True)
+        self.reading.setContentsMargins(9, 1, 8, 3)
         box.addWidget(self.reading)
-        center.addWidget(detector, 2)
-
-        inspector, box = _card()
-        inspector.setFixedWidth(214)
-        columns.addWidget(inspector)
-        self.selected_label = _label("器件属性", "spaceHeading")
-        box.addWidget(self.selected_label)
+        self.center.addWidget(detector)
+        self._camera_collapsed = False
+        inspector = QWidget()
+        inspector.setObjectName("spaceInspector")
+        inspector.setMinimumWidth(215)
+        box = QVBoxLayout(inspector)
+        box.setContentsMargins(14, 10, 12, 8)
+        box.setSpacing(7)
+        self.columns.addWidget(inspector)
+        inspector_header = QHBoxLayout()
+        self.list_label = _label("", "spaceHeading")
+        inspector_header.addWidget(self.list_label, 1)
+        self.remove_button = _button("删除", self.remove_selected)
+        self.remove_button.setToolTip("移除所选器件")
+        inspector_header.addWidget(self.remove_button)
+        box.addLayout(inspector_header)
+        self.element_list = _ElementPicker()
+        self.element_list.setAccessibleName("场景器件列表")
+        self.element_list.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.element_list.currentIndexChanged.connect(lambda i: self.select_element(self.element_list.itemData(i)))
+        box.addWidget(self.element_list)
         self.param_scroll = QScrollArea()
+        self.param_scroll.setObjectName("spaceParameters")
+        self.param_scroll.setFrameShape(QFrame.NoFrame)
         self.param_scroll.setWidgetResizable(True)
         self.param_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         box.addWidget(self.param_scroll, 1)
-        box.addWidget(_label("相机曝光", "spaceSection"))
-        box.addWidget(self.exposure)
-        self.help_button = _button("坐标与模型说明", self._help)
-        self.help_button.setToolTip(POSE_HELP + "\n" + GESTURES)
-        box.addWidget(self.help_button)
-        self.status = _label("", wrap=True)
+        camera_settings = QGridLayout()
+        camera_settings.addWidget(_label('观测相机', 'spaceSection'), 0, 0)
+        camera_settings.addWidget(self.cameras, 0, 1)
+        camera_settings.addWidget(_label('曝光倍率'), 1, 0)
+        camera_settings.addWidget(self.exposure, 1, 1)
+        camera_settings.setColumnStretch(1, 1)
+        box.addLayout(camera_settings)
+        self.status = _label()
+        self.status.setContentsMargins(9, 3, 9, 4)
+        self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.status.setToolTip(GESTURES)
         root.addWidget(self.status)
         self.set_scene(Scene())
+
+    def _show_shelf(self, name):
+        for kind, tile in self.tiles.items():
+            tile.setVisible(kind in SHELVES[name])
+
+    def _toggle_detector(self):
+        self._camera_collapsed = not self._camera_collapsed
+        self._sync_detector_panel()
+
+    def _focus_camera(self, focused):
+        self.canvas.setVisible(not focused)
+        self.camera_focus.setText('返回光学台' if focused else '放大观测')
+        if not focused:
+            self.center.rebalance()
+
+    def _sync_detector_panel(self):
+        expanded = self.camera_id is not None and not self._camera_collapsed
+        panel = self.center.widget(1)
+        old_expanded = not self.field.isHidden()
+        if not expanded:
+            self.camera_focus.setChecked(False)
+        self.camera_focus.setVisible(expanded)
+        self.field.setVisible(expanded)
+        self.detector_toggle.setText("收起" if expanded else "展开")
+        self.detector_toggle.setEnabled(self.camera_id is not None)
+        panel.setMaximumHeight(16777215 if expanded else panel.minimumSizeHint().height())
+        if expanded and not old_expanded:
+            self.center.rebalance()
+        elif not expanded:
+            self.center.setSizes([self.center.height(), panel.minimumSizeHint().height()])
 
     def _help(self):
         QMessageBox.information(self, "三维自由光学台",
@@ -286,10 +336,15 @@ class SpaceEditor(QWidget):
                                 "薄膜叠层显示近正入射透射端，反射气膜使用展开的反射端口。"
                                 "适用于教学观察；有限表面、采样视场和传播限制会影响结果。")
 
+    def hideEvent(self, event):
+        if self.assistant_host is None and self.assistant_dialog is not None:
+            self.assistant_dialog.hide()
+        super().hideEvent(event)
+
     def open_assistant(self):
         if self.assistant_dialog is None:
             from .assistant import AssistantDialog
-            self.assistant_dialog = AssistantDialog(self)
+            self.assistant_dialog = AssistantDialog(self, parent=self.assistant_host)
         self.assistant_dialog.show()
         self.assistant_dialog.raise_()
         self.assistant_dialog.activateWindow()
@@ -318,12 +373,14 @@ class SpaceEditor(QWidget):
         self._dirty = False
         self._invalidate_frame()
         self.field.clear("正在计算…" if camera else "添加相机，观测探测面的光强。")
-        self.status.setText(GESTURES)
+        self.status.setText(CANVAS_HINT)
         self._sync(True)
         self.canvas.fit_scene()
 
     def _caption(self):
         self.doc_label.setText(self._name + (" *" if self._dirty else ""))
+        self.preset_button.setText(self.doc_label.text()[:20])
+        self.preset_button.setToolTip(self.doc_label.text()+' · 切换示例光路')
         self.doc_label.setToolTip(str(self._path or self._name))
 
     def _invalidate_frame(self):
@@ -338,7 +395,7 @@ class SpaceEditor(QWidget):
 
     def _sync(self, rebuild):
         self._caption()
-        self.list_label.setText(f"场景器件 · {len(self.scene.elements)}")
+        self.list_label.setText(f"器件属性 · {len(self.scene.elements)}")
         self.tiles["source"].setEnabled(not any(e.kind == "source" for e in self.scene.elements))
         self.element_list.blockSignals(True)
         self.cameras.blockSignals(True)
@@ -347,14 +404,15 @@ class SpaceEditor(QWidget):
         current_camera = self.camera_id
         for i, e in enumerate(self.scene.elements, 1):
             text = f"{i:02d}   {SHORT.get(e.kind, LABELS[e.kind])}"
-            item = QListWidgetItem(text)
-            item.setData(Qt.UserRole, e.id)
-            item.setToolTip(self._position_tip(e))
-            self.element_list.addItem(item)
+            self.element_list.addItem(text, e.id)
+            self.element_list.setItemData(i - 1, self._position_tip(e), Qt.ToolTipRole)
             if e.id == self.selected_id:
-                self.element_list.setCurrentItem(item)
+                self.element_list.setCurrentIndex(i - 1)
             if e.kind in ("camera", "probe"):
                 self.cameras.addItem(text, e.id)
+        if not self.scene.elements:
+            self.element_list.addItem("尚无器件")
+        self.element_list.setEnabled(bool(self.scene.elements))
         if self.cameras.count():
             self.cameras.setCurrentIndex(max(0, self.cameras.findData(current_camera)))
         else:
@@ -362,6 +420,7 @@ class SpaceEditor(QWidget):
         self.camera_id = self.cameras.currentData()
         self.cameras.setEnabled(self.camera_id is not None)
         self.exposure.setEnabled(self.camera_id is not None)
+        self._sync_detector_panel()
         self.element_list.blockSignals(False)
         self.cameras.blockSignals(False)
         self.remove_button.setEnabled(self.selected_id is not None)
@@ -382,7 +441,7 @@ class SpaceEditor(QWidget):
         previous = self.selected_id
         structural = tuple(e.id for e in candidate.elements) != tuple(e.id for e in self.scene.elements)
         self.scene, self.selected_id, self._dirty = candidate, selected_id, True
-        self.status.setText(GESTURES)
+        self.status.setText(CANVAS_HINT)
         if structural:
             self._invalidate_frame()
             selection = self._element(selected_id)
@@ -392,9 +451,9 @@ class SpaceEditor(QWidget):
         else:
             self._caption()
             self._sync_controls()
-            row = self.element_list.currentRow()
+            row = self.element_list.currentIndex()
             if row >= 0:
-                self.element_list.item(row).setToolTip(self._position_tip(self.scene.elements[row]))
+                self.element_list.setItemData(row, self._position_tip(self.scene.elements[row]), Qt.ToolTipRole)
             self._request_trace()
 
     def add_element(self, kind, position=None):
@@ -406,14 +465,10 @@ class SpaceEditor(QWidget):
     def remove_selected(self):
         if self.selected_id is None:
             return
-        row = self.element_list.currentRow()
+        row = self.element_list.currentIndex()
         kept = [e for e in self.scene.elements if e.id != self.selected_id]
         selected = kept[min(max(row, 0), len(kept) - 1)].id if kept else None
         self._change(kept, selected)
-
-    def _list_selected(self, current, previous):
-        if current:
-            self.select_element(current.data(Qt.UserRole))
 
     def select_element(self, eid):
         e = self._element(eid)
@@ -421,7 +476,7 @@ class SpaceEditor(QWidget):
             return
         self.selected_id = eid
         self.element_list.blockSignals(True)
-        self.element_list.setCurrentRow(self.scene.elements.index(e))
+        self.element_list.setCurrentIndex(self.scene.elements.index(e))
         self.element_list.blockSignals(False)
         self.canvas.set_scene(self.scene, self.selected_id, self._result)
         self._build_inspector()
@@ -443,9 +498,8 @@ class SpaceEditor(QWidget):
         box.setContentsMargins(0, 0, 3, 0)
         box.setSpacing(5)
         e = self._element(self.selected_id)
-        self.selected_label.setText(f"{LABELS[e.kind]} · 属性" if e else "器件属性")
         if e is None:
-            box.addWidget(_label("选中台面或列表中的器件，即可编辑位置、朝向和光学参数。", wrap=True))
+            box.addWidget(_label("从上方添加器件。点击台面上的器件可编辑位置、朝向和光学参数。", wrap=True))
         else:
             for heading, descriptions, keys in (
                     ("中心位置 / mm", ("X", "Y", "Z"), COORDS),
@@ -546,7 +600,7 @@ class SpaceEditor(QWidget):
             self._timer.stop()
             self._result = None
             self.field.clear("添加相机，观测探测面的光强。")
-            self.reading.setText("从左侧添加光源，或打开示例光路。")
+            self.reading.setText("从上方添加光源和相机，或打开示例光路。")
             return
         if not self.camera_id:
             self.field.clear("添加相机，观测探测面的光强。")
@@ -609,8 +663,8 @@ class SpaceEditor(QWidget):
             measurements.append(f"光程 {paths[0]:.6g} mm")
         if self._result_revision != self._revision:
             measurements.insert(0, "正在更新")
-        self.reading.setText("   ·   ".join(measurements) + (f"\n{result.message}" if result.message else ""))
-        self.reading.setToolTip("光程为各段传播距离乘以介质折射率之和，光程差显示最长与最短之差。"
+        self.reading.setText("   ·   ".join(measurements))
+        self.reading.setToolTip((result.message or '')+"\n光程为各段传播距离乘以介质折射率之和，光程差显示最长与最短之差。"
                                 "相位片的附加相移另行计入相干叠加。\n" +
                                 "\n".join(f"光路 {i}：{length:.9f} mm" for i, length in enumerate(paths, 1)))
 

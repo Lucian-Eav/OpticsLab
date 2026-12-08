@@ -24,6 +24,7 @@ from PyQt5.QtWidgets import QWidget
 
 from .bench_scenes import scene_for
 from .bench_parts import part_surfaces, rgb_image
+from .perspective import Camera
 from .style import ui_font
 
 
@@ -95,26 +96,6 @@ def _paint_image(p, quad, image):
         p.setWorldTransform(trans, True)
         p.drawImage(QRectF(0, 0, w, h), image)
         p.restore()
-
-
-class Camera:
-    def __init__(self, azimuth, elevation, zoom, width, height):
-        az, el = map(math.radians, (azimuth, elevation))
-        self.eye = np.array(
-            [math.cos(az) * math.cos(el), math.sin(az) * math.cos(el), math.sin(el)]
-        )
-        self.right = np.array([-math.sin(az), math.cos(az), 0])
-        self.up = np.cross(self.eye, self.right)
-        self.center = np.array([0, 0, 0.67])
-        self.scale = min(width / 9.8, height / 4.55) * zoom
-        self.size = np.array([width / 2, height * 0.51])
-
-    def project(self, vertices):
-        points = np.asarray(vertices, float) - self.center
-        depth = points @ self.eye
-        factor = self.scale / (1 - depth / 19)
-        pos = np.stack((points @ self.right, -(points @ self.up)), axis=-1)
-        return self.size + pos * factor[..., None], depth
 
 
 class BenchView(QWidget):

@@ -74,6 +74,8 @@ QPushButton#lessonContents { padding-right:20px; }
 QFrame#railLine,QFrame#rule,QFrame#lessonRule { background:#343434; max-height:1px; border:none; }
 QFrame#card,QFrame#equationBox { background:#080808; border:1px solid #333; border-radius:8px; }
 QWidget#parameterArea { background:#080808; }
+QFrame#classicCanvas { background:#0e0d11; border:0; }
+QFrame#classicInspector, QFrame#classicInspector QWidget#parameterArea { background:#18171d; border:0; }
 QDoubleSpinBox,QComboBox,QListWidget,QPlainTextEdit,QLineEdit {
     background:#101010; border:1px solid #444; border-radius:4px;
     selection-background-color:#4a4a4a; selection-color:#fff; padding:4px 7px;
@@ -92,6 +94,7 @@ QPushButton:hover { background:#39234e; border-color:#79578e; }
 QPushButton:pressed, QPushButton:checked { background:#4a2a66; border-color:#9b77af; }
 QPushButton:disabled { color:#fff; background:#201b24; border-color:#37313c; }
 QPushButton#nav { text-align:left; padding-left:12px; font-size:14px; }
+QPushButton#discipline { padding:4px 16px; font-weight:600; }
 QPushButton#tab,QPushButton#viewTab { padding:5px 10px; }
 QPushButton#primary { font-size:14px; font-weight:600; background:#42235e; border:1px solid #81559c; padding:8px 12px; }
 QPushButton#primary:hover { background:#512c6e; }
