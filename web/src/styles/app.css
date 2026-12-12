@@ -186,7 +186,7 @@ html[data-theme="light"] .pl-sculpt-btn:focus-visible {
 }
 html[data-theme="light"] .art-stage { background: #F6F7FB; }
 html[data-theme="light"] .art-stage img {
-  filter: invert(0.955) hue-rotate(180deg) saturate(1.22) contrast(1.06);
+  filter: invert(1) hue-rotate(180deg) brightness(1.14) contrast(1.18) saturate(1.28);
   mix-blend-mode: multiply;
 }
 html[data-theme="light"] .art-stage p {
