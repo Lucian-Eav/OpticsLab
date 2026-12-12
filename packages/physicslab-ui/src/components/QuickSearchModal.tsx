@@ -1,0 +1,13 @@
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+export interface QuickSearchItem { id: string; label: string; keywords?: string; content?: ReactNode }
+export interface QuickSearchModalProps { items: QuickSearchItem[]; onSelect: (item: QuickSearchItem) => void; onFilter?: (query: string, items: QuickSearchItem[]) => void; placeholder?: string; hotkey?: boolean }
+export function QuickSearchModal({ items, onSelect, onFilter, placeholder = '查找命令、参数或视图…', hotkey = true }: QuickSearchModalProps) {
+  const [open, setOpen] = useState(false), [query, setQuery] = useState(''), [active, setActive] = useState(0);
+  const filtered = useMemo(() => { const term = query.trim().toLocaleLowerCase(); return term ? items.filter(item => `${item.label} ${item.keywords ?? ''}`.toLocaleLowerCase().includes(term)) : items; }, [items, query]);
+  useEffect(() => { onFilter?.(query, filtered); }, [query, filtered, onFilter]);
+  useEffect(() => { if (!hotkey) return; const handle = (event: globalThis.KeyboardEvent) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setOpen(true); } }; window.addEventListener('keydown', handle); return () => window.removeEventListener('keydown', handle); }, [hotkey]);
+  useEffect(() => { if (!open) return; setQuery(''); setActive(0); const handle = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); }; window.addEventListener('keydown', handle); return () => window.removeEventListener('keydown', handle); }, [open]);
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => { if (event.key === 'ArrowDown') { event.preventDefault(); setActive(index => Math.min(index + 1, filtered.length - 1)); } else if (event.key === 'ArrowUp') { event.preventDefault(); setActive(index => Math.max(index - 1, 0)); } else if (event.key === 'Enter' && filtered[active]) { onSelect(filtered[active]); setOpen(false); } };
+  if (!open) return null;
+  return <div className="pl-search-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setOpen(false); }}><section className="pl-search pl-fade-in" role="dialog" aria-modal="true" aria-label="快速查找"><input autoFocus value={query} onChange={event => { setQuery(event.target.value); setActive(0); }} onKeyDown={onKeyDown} placeholder={placeholder} aria-label="查找"/><div className="pl-search-results" role="listbox">{filtered.length ? filtered.map((item, index) => <button type="button" role="option" aria-selected={active === index} key={item.id} onMouseEnter={() => setActive(index)} onClick={() => { onSelect(item); setOpen(false); }}>{item.content ?? item.label}</button>) : <p>没有匹配结果</p>}</div></section></div>;
+}

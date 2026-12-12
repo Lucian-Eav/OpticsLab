@@ -1,24 +1,26 @@
-# 教学资料（课件 / PDF，不入库）
-理论基础/
-
-# Python 缓存
+# Python
 __pycache__/
 *.py[cod]
+*$py.class
 .pytest_cache/
 .venv/
-venv/
+*.egg-info/
 
-# 构建产物（保留 v1.0 已打包的发布目录，忽略中间产物）
+# Frontend & Tauri
+web/node_modules/
+web/dist/
+packages/physicslab-ui/node_modules/
+src-tauri/target/
+
+# Build & Portable Distribution Outputs
 build/
 dist/
+dist-release/
 *.spec
 
-# 工具缓存
-.graphflow/
-
-# 编辑器 / 系统
-.idea/
-.vscode/
+# OS & Local Editor
 .DS_Store
 Thumbs.db
-desktop.ini
+.vscode/
+.idea/
+.graphflow/

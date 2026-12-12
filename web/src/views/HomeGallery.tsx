@@ -1,0 +1,11 @@
+import {useState} from 'react';
+import type {Catalog} from '../api/types';
+import type {BenchTab} from './FreeWorkbenchHub';
+
+export function HomeGallery({catalog,baseUrl,enter,onOpenBench}:{catalog:Catalog;baseUrl:string;enter:(key:string)=>void;onOpenBench:(tab:BenchTab)=>void}){
+  const [domain,setDomain]=useState(''),[art,setArt]=useState('/assets/domains/polarization.png'),[summary,setSummary]=useState('');
+  const list=catalog.experiments.filter(e=>e.domain===domain);
+  const orderedSubs=catalog.subcategories?.[domain]??[...new Set(list.map(e=>e.sub_category))];
+  const groups=orderedSubs.map(sub=>({sub,items:list.filter(e=>e.sub_category===sub)})).filter(g=>g.items.length>0);
+  return <main className="gallery pl-fade-in"><aside><h1><span className="brand-optics">Optics</span><span className="brand-lab">Lab</span></h1>{!domain?<div className="domains pl-fade-in">{catalog.domains.map(d=><button className="pl-sculpt-btn" key={d} onMouseEnter={()=>setArt(catalog.domain_artworks[d])} onFocus={()=>setArt(catalog.domain_artworks[d])} onClick={()=>{setArt(catalog.domain_artworks[d]);setDomain(d);}}>{d}</button>)}</div>:<section className="domain-detail pl-fade-in"><button onClick={()=>{setDomain('');setSummary('');}}>← 返回领域</button><h2>{domain}</h2><div className="entries" onMouseLeave={()=>setSummary('')}>{groups.map(g=><div className="subcat-group" key={g.sub}><h4 className="subcat-heading">{g.sub}</h4>{g.items.map(e=><button key={e.key} onMouseEnter={()=>setSummary(e.summary)} onFocus={()=>setSummary(e.summary)} onClick={()=>enter(e.key)}>{e.name}</button>)}</div>)}{domain==='几何光学'&&<div className="subcat-group"><h4 className="subcat-heading">交互工作台与工具</h4><button onMouseEnter={()=>setSummary('24 类光学器件自由摆放与 Three.js PBR 三维光路仿真')} onClick={()=>onOpenBench('space')}>三维自由光路工作台</button><button onMouseEnter={()=>setSummary('10 类器件沿光轴排布与精确波前衍射传播')} onClick={()=>onOpenBench('axis')}>二维同轴光学台</button><button onMouseEnter={()=>setSummary('透镜、反射镜、玻璃板与三棱镜二维光线追迹')} onClick={()=>onOpenBench('ray')}>二维几何追迹台</button></div>}</div></section>}</aside><section className="art-stage">{Object.entries(catalog.domain_artworks).map(([d,path])=><img alt={d} aria-hidden={path!==art} key={d} src={baseUrl+path} style={{opacity:Number(path===art)}}/>)}{summary&&<p key={summary} className="pl-fade-in">{summary}</p>}</section></main>;
+}

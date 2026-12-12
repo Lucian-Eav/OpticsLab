@@ -1,0 +1,6 @@
+{
+  "name": "opticslab-web", "private": true, "version": "0.1.0", "type": "module",
+  "scripts": { "dev": "vite --port 1420 --strictPort", "build": "tsc -b && vite build", "typecheck": "tsc --noEmit" },
+  "dependencies": { "react": "^19.0.0", "react-dom": "^19.0.0", "three": "^0.170.0", "katex": "^0.16.11", "@tauri-apps/api": "^2.2.0", "@physicslab/ui": "file:../packages/physicslab-ui" },
+  "devDependencies": { "vite": "^6.0.0", "@vitejs/plugin-react": "^4.3.4", "typescript": "^5.7.0", "@types/react": "^19.0.0", "@types/react-dom": "^19.0.0", "@types/three": "^0.170.0", "@types/katex": "^0.16.7" }
+}
