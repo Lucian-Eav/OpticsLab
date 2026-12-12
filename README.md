@@ -11,6 +11,10 @@
 
 ![OpticsLab：紫色光场中的透镜、波前与干涉条纹](docs/brand/opticslab-banner.jpg)
 
+**[下载 Windows 64 位便携版 (OpticsLab-Windows-x64.zip)](https://github.com/Lucian-Eav/OpticsLab/releases/latest/download/OpticsLab-Windows-x64.zip)** · [发行说明与 SHA-256 校验](https://github.com/Lucian-Eav/OpticsLab/releases/latest) · [技术架构说明](docs/ARCHITECTURE.md)
+
+> 完整解压 `OpticsLab-Windows-x64.zip` 后双击 `OpticsLab.exe` 即可离线运行（内置独立计算引擎，无需安装 Python，仅需 Windows 10/11 自带的 Edge WebView2 运行时）。
+
 OpticsLab 是一款面向物理光学、应用光学与激光工程教学及科研探索的桌面仿真与定量分析软件。所有实验均基于真实的解析或数值物理计算内核实时求解，支持深色实验室与浅色科研报告双主题、高清实验出图与可打印报告导出，并可在 Windows 上构建零 Python 依赖的独立便携发行包。
 
 ---
